@@ -1,0 +1,18 @@
+name: pnab
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - numpy
+  - cmake
+  - openbabel
+  - eigen=3.4.0
+  - pybind11<2.10
+  - pyyaml
+  - nglview>=2.7,<3
+  - gcc_linux-64
+  - gxx_linux-64
+  - pytest
+  - graphviz
+  - ipywidgets>=7.5,<8
+  - jupyterlab=3

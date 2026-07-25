@@ -1,0 +1,11 @@
+
+# Local development build artifacts
+build/
+*.so
+__pycache__/
+*.py[cod]
+
+# Test-generated aligned structures
+pnab/data/5methylcytosine_aligned.pdb
+pnab/data/P_aligned.pdb
+pnab/data/Z_aligned.pdb
