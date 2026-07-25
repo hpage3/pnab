@@ -1,0 +1,19 @@
+source leaprc.protein.ff14SB
+loadamberparams all_CYP.frcmod
+loadamberparams all_MEP.frcmod
+loadoff CCYP.lib
+loadoff CYP.lib
+loadoff NCYP.lib
+loadoff CMEP.lib
+loadoff MEP.lib
+loadoff NMEP.lib
+addPdbResMap {
+  { 0 "CYP" "NCYP" } { 1 "CYP" "CCYP" }
+  { 0 "MEP" "NMEP" } { 1 "MEP" "CMEP" }
+}
+
+mol = loadpdb fixed_ALA.pdb
+check mol
+savepdb mol "ala_tleap.pdb"
+saveAmberParm mol "ala_tleap.parm7" "ala_tleap.rst7"
+quit
