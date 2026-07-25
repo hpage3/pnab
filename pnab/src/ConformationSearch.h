@@ -6,6 +6,7 @@
 #define PNAB_CONFORMATIONSEARCH_H
 
 #include "Chain.h"
+#include <chrono>
 
 #define BOLTZMANN 0.0019872041 // kcal/(mol.K)
 
@@ -115,6 +116,23 @@ namespace PNAB {
         double* coords; //!< @brief The coordinates of the first nucleotide 
         OpenBabel::OBRotorList rl; //!< @brief The list of the all rotatable dihedral angles in the backbone
         std::vector<OpenBabel::OBRotor*> rotor_vector; //!< @brief A vector of dihedral angles to be rotated in the search. Excludes fixed angles
+        bool diagnostics_active_ = false;
+        PNAB::SearchDiagnostics diagnostics_;
+        std::chrono::steady_clock::time_point diagnostics_wall_start_;
+        std::string diagnostics_start_timestamp_;
+        std::string diagnostics_finish_timestamp_;
+
+        PNAB::SearchDiagnostics* diagnosticsData();
+        void setRotorAngle(OpenBabel::OBRotor *rotor, double angle);
+        double timedMeasureDistance();
+        std::vector<double> currentTorsions();
+        PNAB::ProposalTrace* beginProposal(const std::vector<double> &torsions,
+                                           const std::vector<int> &changed_rotors,
+                                           const std::string &operation);
+        void finishTrace(PNAB::ProposalTrace *trace, double distance,
+                         const PNAB::ConformerData *data = nullptr);
+        void timeAcceptedOutput(PNAB::ConformerData &data);
+        void writeDiagnostics();
 
         /**
          * @brief Given a step size, the algorithm exhaustively searches over all the rotatable dihedral angles in the backbone

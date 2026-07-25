@@ -121,6 +121,15 @@ class pNAB(object):
         # Set runtime parameters
         runtime_parameters = bind.RuntimeParameters()
         [runtime_parameters.__setattr__(k, val) for k, val in self._options['RuntimeParameters'].items()]
+        if runtime_parameters.diagnostics or runtime_parameters.diagnostics_trace:
+            diagnostics_path = runtime_parameters.diagnostics_file
+            if '{prefix}' in diagnostics_path:
+                diagnostics_path = diagnostics_path.format(prefix=prefix)
+            else:
+                root, extension = os.path.splitext(diagnostics_path)
+                diagnostics_path = '{}_{}{}'.format(root, prefix, extension or '.json')
+            runtime_parameters.diagnostics_file = diagnostics_path
+            os.environ['PNAB_CPU_COUNT'] = str(self._number_of_cpus)
 
         # Set backbone parameters
         backbone = bind.Backbone()
@@ -240,6 +249,7 @@ class pNAB(object):
         prefix = (str(i) for i in range(1, num_config + 1))
 
         number_of_cpus = mp.cpu_count() if number_of_cpus is None else number_of_cpus
+        self._number_of_cpus = number_of_cpus
 
         # I cannot handle keyboard interrupt in jupyter notebook and still get results
         # I need init_worker function to gracefully terminate Jupyter notebook run

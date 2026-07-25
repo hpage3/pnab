@@ -97,7 +97,9 @@ namespace PNAB {
         * @sa ConformationSearch::SystematicSearch
         * @sa ConformationSearch::GeneticAlgorithmSearch
         */
-        PNAB::ConformerData generateConformerData(double *xyz, PNAB::HelicalParameters &hp, std::vector<double> energy_filter);
+        PNAB::ConformerData generateConformerData(double *xyz, PNAB::HelicalParameters &hp,
+                                                  std::vector<double> energy_filter,
+                                                  PNAB::SearchDiagnostics *diagnostics = nullptr);
 
     private:
         std::vector<OpenBabel::OBMol> v_chain_ = std::vector<OpenBabel::OBMol>(6); //!< @brief A vector of OpenBabel::OBMol containing the molecules for each strand in the system
@@ -154,7 +156,9 @@ namespace PNAB {
         *
         * @sa generateConformerData
         */
-        void fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data, std::vector<double> energy_filter);
+        void fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
+                                     std::vector<double> energy_filter,
+                                     PNAB::SearchDiagnostics *diagnostics = nullptr);
 
         /**
         * @brief Creates the molecule for each strand in the system

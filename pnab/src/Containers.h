@@ -8,6 +8,9 @@
 #include <string>
 #include <random>
 #include <array>
+#include <cstdint>
+#include <limits>
+#include <vector>
 #include <openbabel/mol.h>
 #include <openbabel/atom.h>
 #include <openbabel/bond.h>
@@ -24,6 +27,137 @@
 
 //! The PNAB name space contains all the C++ classes and functions for the proto-Nucleic Acid Builder.
 namespace PNAB {
+    enum class RejectionStage {
+        none,
+        distance_transition,
+        distance,
+        duplicate,
+        bond,
+        angle,
+        torsion,
+        vdw,
+        vdw_nan,
+        total,
+        total_nan
+    };
+
+    struct ProposalTrace {
+        std::uint64_t proposal_index = 0;
+        std::vector<double> torsions;
+        std::vector<int> changed_rotors;
+        std::string operation;
+        RejectionStage rejection_stage = RejectionStage::none;
+        double closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double bond_energy = std::numeric_limits<double>::quiet_NaN();
+        double angle_energy = std::numeric_limits<double>::quiet_NaN();
+        double torsion_energy = std::numeric_limits<double>::quiet_NaN();
+        double vdw_energy = std::numeric_limits<double>::quiet_NaN();
+        double total_energy = std::numeric_limits<double>::quiet_NaN();
+        bool accepted = false;
+        double previous_distance = std::numeric_limits<double>::quiet_NaN();
+        double transition_probability = std::numeric_limits<double>::quiet_NaN();
+        double sampled_random = std::numeric_limits<double>::quiet_NaN();
+        bool rollback = false;
+        bool retained_state = false;
+        long generation = -1;
+        long child_index = -1;
+        long parent_rank_1 = -1;
+        long parent_rank_2 = -1;
+        long crossover_locus = -1;
+        long mutation_locus = -1;
+    };
+
+    struct GAGenerationSummary {
+        std::uint64_t generation = 0;
+        double best_distance = std::numeric_limits<double>::infinity();
+        double mean_distance = 0.0;
+        double distance_variance = 0.0;
+    };
+
+    struct WeightedDistributionSummary {
+        std::uint64_t rotor_index = 0;
+        std::string checksum;
+        double minimum_weight = std::numeric_limits<double>::infinity();
+        double maximum_weight = -std::numeric_limits<double>::infinity();
+    };
+
+    /**
+     * @brief Optional observational counters and timings for conformational searches.
+     *
+     * This structure does not own or advance a random-number generator. It is populated
+     * only from values already computed by the normal search path.
+     */
+    struct SearchDiagnostics {
+        std::uint64_t proposals = 0;
+        std::uint64_t coordinate_update_failures = 0;
+        std::uint64_t distance_transition_accepted = 0;
+        std::uint64_t distance_transition_rejected = 0;
+        std::uint64_t distance_gate_passed = 0;
+        std::uint64_t bond_rejected = 0;
+        std::uint64_t angle_rejected = 0;
+        std::uint64_t torsion_rejected = 0;
+        std::uint64_t vdw_rejected = 0;
+        std::uint64_t vdw_nan = 0;
+        std::uint64_t total_rejected = 0;
+        std::uint64_t total_nan = 0;
+        std::uint64_t duplicate_skipped = 0;
+        std::uint64_t accepted = 0;
+
+        std::uint64_t torsion_vectors_proposed = 0;
+        std::uint64_t closure_distance_evaluations = 0;
+        std::uint64_t full_chain_constructions = 0;
+        std::uint64_t bond_evaluations = 0;
+        std::uint64_t angle_evaluations = 0;
+        std::uint64_t torsion_evaluations = 0;
+        std::uint64_t vdw_evaluations = 0;
+        std::uint64_t total_energy_evaluations = 0;
+
+        double proposal_generation_seconds = 0.0;
+        double rotor_coordinate_update_seconds = 0.0;
+        double closure_distance_seconds = 0.0;
+        double full_chain_construction_seconds = 0.0;
+        double bond_energy_seconds = 0.0;
+        double angle_energy_seconds = 0.0;
+        double torsion_energy_seconds = 0.0;
+        double vdw_energy_seconds = 0.0;
+        double total_energy_seconds = 0.0;
+        double duplicate_checking_seconds = 0.0;
+        double accepted_output_seconds = 0.0;
+        double wall_seconds = 0.0;
+
+        double closure_distance_minimum = std::numeric_limits<double>::infinity();
+        double closure_distance_sum = 0.0;
+        std::vector<std::uint64_t> closure_distance_histogram = std::vector<std::uint64_t>(101, 0);
+        double minimum_bond_energy = std::numeric_limits<double>::infinity();
+        double minimum_angle_energy = std::numeric_limits<double>::infinity();
+        double minimum_torsion_energy = std::numeric_limits<double>::infinity();
+        double minimum_vdw_energy = std::numeric_limits<double>::infinity();
+        double minimum_total_energy = std::numeric_limits<double>::infinity();
+
+        std::uint64_t mc_attempted_transitions = 0;
+        std::uint64_t mc_final_distance_gate_passed = 0;
+        std::vector<std::uint64_t> mc_rotor_change_counts;
+
+        std::uint64_t ga_initial_population_evaluations = 0;
+        std::uint64_t ga_offspring_evaluations = 0;
+        std::uint64_t ga_generations_completed = 0;
+        std::uint64_t ga_crossover_events = 0;
+        std::uint64_t ga_mutation_events = 0;
+        std::uint64_t ga_self_mating_events = 0;
+        std::uint64_t ga_duplicate_suppressions = 0;
+        std::vector<GAGenerationSummary> ga_generations;
+
+        double weighting_temperature = std::numeric_limits<double>::quiet_NaN();
+        double weighted_setup_seconds = 0.0;
+        std::vector<WeightedDistributionSummary> weighted_distributions;
+
+        std::uint64_t systematic_grid_points_visited = 0;
+        double systematic_angular_increment = std::numeric_limits<double>::quiet_NaN();
+        std::vector<std::uint64_t> systematic_per_rotor_grid_count;
+
+        std::vector<ProposalTrace> trace;
+    };
+
     /**
     * @brief A class for holding necessary and optional runtime parameters for conformational searches
     *
@@ -44,7 +178,9 @@ namespace PNAB {
                               num_steps(0), seed(0), weighting_temperature(298.0), monte_carlo_temperature(298.0),
                               mutation_rate(0.75), crossover_rate(0.75), population_size(1000), strand{}, is_hexad(false),
                               build_strand(std::vector<bool> {true, false, false, false, false, false}), num_candidates(10),
-                              strand_orientation(std::vector<bool> {true, true, true, true, true, true}){};
+                              strand_orientation(std::vector<bool> {true, true, true, true, true, true}),
+                              diagnostics(false), diagnostics_trace(false),
+                              diagnostics_file("search_diagnostics.json"){};
 
         // Thresholds
         std::vector<double> energy_filter;      /*!< @brief [max bond E, max angle E, max torsion E, max VDW E, max total E]
@@ -153,6 +289,11 @@ namespace PNAB {
         // Glycosidic bond
         double glycosidic_bond_distance;        //!< @brief Set a user-defined glycosidic bond distance (in Angstroms). If zero (default), sets the distance based on van der Waals radii
         unsigned int num_candidates;            //!< @brief Quit after finding the specified number of accepted candidates
+
+        // Optional observational search diagnostics
+        bool diagnostics;                       //!< @brief Write aggregate observational search diagnostics
+        bool diagnostics_trace;                 //!< @brief Record at most the first 100 proposal traces
+        std::string diagnostics_file;            //!< @brief JSON diagnostics output path
     };
 
     /**
@@ -615,6 +756,10 @@ namespace PNAB {
         */
         std::vector<Base> getComplimentBasesFromStrand(std::vector<std::string> strand);
 
+        const std::vector<Base>& getDefinedBases() const {
+            return bases;
+        }
+
     private:
         std::vector<Base> bases;                          //!< @brief The vector of bases
         bool all_bases_pair;                              //!< @brief Whether all the bases in the strand have complimentary bases
@@ -723,6 +868,17 @@ namespace PNAB {
      * @sa RuntimeParameters::max_distance
      */
     struct ConformerData {
+        ConformerData() :
+            monomer_coord(nullptr),
+            distance(std::numeric_limits<double>::quiet_NaN()),
+            bondE(std::numeric_limits<double>::quiet_NaN()),
+            angleE(std::numeric_limits<double>::quiet_NaN()),
+            torsionE(std::numeric_limits<double>::quiet_NaN()),
+            VDWE(std::numeric_limits<double>::quiet_NaN()),
+            total_energy(std::numeric_limits<double>::quiet_NaN()),
+            rmsd(std::numeric_limits<double>::quiet_NaN()),
+            index(0), accepted(false), rejection_stage(RejectionStage::none) {}
+
         OpenBabel::OBMol molecule;                  //!< @brief The openbabel OBMol object for the conformer
         double *monomer_coord,                      //!< @brief Pointer to array containing coordinates of a single monomer
                 distance,                           //!< @brief distance between interconnects in Backbone for adjacent BaseUnit
@@ -734,6 +890,7 @@ namespace PNAB {
                 rmsd;                               //!< @brief Root-mean square distance relative to lowest energy conformer
         std::size_t index;                          //!< @brief The index of the conformer
         bool accepted;                              //!< @brief Is the energy of the conformer less than the thresholds
+        RejectionStage rejection_stage;             //!< @brief First energy stage that rejected the conformer
         std::vector<double> dihedral_angles;        //!< @brief The values of the rotatable dihedral angles in the conformer in degrees
 
         /**

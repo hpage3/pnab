@@ -73,6 +73,9 @@ namespace PNAB {
             .def_readwrite("is_hexad", &PNAB::RuntimeParameters::is_hexad)
             .def_readwrite("glycosidic_bond_distance", &PNAB::RuntimeParameters::glycosidic_bond_distance)
             .def_readwrite("num_candidates", &PNAB::RuntimeParameters::num_candidates)
+            .def_readwrite("diagnostics", &PNAB::RuntimeParameters::diagnostics)
+            .def_readwrite("diagnostics_trace", &PNAB::RuntimeParameters::diagnostics_trace)
+            .def_readwrite("diagnostics_file", &PNAB::RuntimeParameters::diagnostics_file)
             ;
 
         py::class_<PNAB::HelicalParameters>(m, "HelicalParameters")

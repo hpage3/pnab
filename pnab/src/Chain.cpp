@@ -3,6 +3,8 @@
  */
 
 #include "Chain.h"
+#include <algorithm>
+#include <chrono>
 
 using namespace std;
 using namespace PNAB;
@@ -62,7 +64,8 @@ Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> str
 }
 
 
-ConformerData Chain::generateConformerData(double *conf, HelicalParameters &hp, vector<double> energy_filter) {
+ConformerData Chain::generateConformerData(double *conf, HelicalParameters &hp, vector<double> energy_filter,
+                                           SearchDiagnostics *diagnostics) {
 
     // Set the correct number of coordinates
     unsigned num_cooords = 0;
@@ -74,14 +77,20 @@ ConformerData Chain::generateConformerData(double *conf, HelicalParameters &hp, 
     auto *xyz = new double[num_cooords];
 
     // Set the coordinates
+    auto construction_start = chrono::steady_clock::now();
     for (unsigned i=0; i < 6; i++) {
         if (build_strand_[i])
             setCoordsForChain(xyz,conf,hp,v_num_bu_A_mol_atoms_[i],v_bb_start_index_[i], v_base_coords_vec_[i],v_deleted_atoms_ids_[i], i);
     }
+    if (diagnostics) {
+        diagnostics->full_chain_constructions++;
+        diagnostics->full_chain_construction_seconds +=
+            chrono::duration<double>(chrono::steady_clock::now() - construction_start).count();
+    }
 
     // Fill in the energy data
     ConformerData data;
-    fillConformerEnergyData(xyz, data, energy_filter);
+    fillConformerEnergyData(xyz, data, energy_filter, diagnostics);
 
     if (data.accepted) {
         data.molecule = combined_chain_;
@@ -127,7 +136,8 @@ void Chain::orderResidues(OBMol* molecule) {
     molecule->RenumberAtoms(order);
 }
 
-void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data, vector<double> energy_filter) {
+void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
+                                    vector<double> energy_filter, SearchDiagnostics *diagnostics) {
 
     // Set the molecule
     OBMol *current_mol;
@@ -144,15 +154,25 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
     // Get bond energy. We set the constraint to ignore all bonds except the 
     // one bond between the first and second nucleotides in the first strand
     // The other bonds will have the same energy
+    auto energy_start = chrono::steady_clock::now();
     pFF_->Setup(*current_mol, constraintsBond_);
     conf_data.bondE = pFF_->E_Bond(false);
 
     if (!isKCAL_)
         conf_data.bondE *= KJ_TO_KCAL;
+    if (diagnostics) {
+        diagnostics->bond_evaluations++;
+        diagnostics->bond_energy_seconds +=
+            chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
+        diagnostics->minimum_bond_energy = min(diagnostics->minimum_bond_energy, conf_data.bondE);
+    }
 
     // if not accepted, return
     if (energy_filter[0] < conf_data.bondE) {
         conf_data.accepted = false;
+        conf_data.rejection_stage = RejectionStage::bond;
+        if (diagnostics)
+            diagnostics->bond_rejected++;
         return;
     }
 
@@ -161,6 +181,7 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
 
     // We use energy groups here
     // Set the energy groups for the required angles
+    energy_start = chrono::steady_clock::now();
     OBBitVec bit = OBBitVec();
     pFF_->AddIntraGroup(bit); // Add empty bit in case only one nucleotide per strand is requested
     for (auto i: all_angles_) {
@@ -170,7 +191,6 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
         pFF_->AddIntraGroup(bit);
     }
 
-
     pFF_->Setup(*current_mol, constraintsAng_); // empty constraint
     conf_data.angleE = pFF_->E_Angle(false);
 
@@ -178,15 +198,25 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
 
     if (!isKCAL_)
         conf_data.angleE *= KJ_TO_KCAL;
+    if (diagnostics) {
+        diagnostics->angle_evaluations++;
+        diagnostics->angle_energy_seconds +=
+            chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
+        diagnostics->minimum_angle_energy = min(diagnostics->minimum_angle_energy, conf_data.angleE);
+    }
 
     // if not accepted, return
     if (energy_filter[1] < conf_data.angleE) {
         conf_data.accepted = false;
+        conf_data.rejection_stage = RejectionStage::angle;
+        if (diagnostics)
+            diagnostics->angle_rejected++;
         return;
     }
 
     // Get torsion energy
     // Add interaction groups for rotatable torsions
+    energy_start = chrono::steady_clock::now();
     bool is_there_fixed_bond = false;
     for (int i=0; i < all_torsions_.size(); i++) {
         // Determine whether we have fixed bonds
@@ -210,35 +240,78 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
 
     if (!isKCAL_)
         conf_data.torsionE *= KJ_TO_KCAL;
+    if (diagnostics) {
+        diagnostics->torsion_evaluations++;
+        diagnostics->torsion_energy_seconds +=
+            chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
+        diagnostics->minimum_torsion_energy = min(diagnostics->minimum_torsion_energy, conf_data.torsionE);
+    }
 
     // if not accepted, return
     if (energy_filter[2] < conf_data.torsionE) {
         conf_data.accepted = false;
+        conf_data.rejection_stage = RejectionStage::torsion;
+        if (diagnostics)
+            diagnostics->torsion_rejected++;
         return;
     }
 
     // Get VDW energy
+    energy_start = chrono::steady_clock::now();
     pFF_->Setup(*current_mol, constraintsTot_); //empty constraint
 
     conf_data.VDWE = pFF_->E_VDW(false) / n; // Divide by the number of nucleotides
 
     if (!isKCAL_)
         conf_data.VDWE *= KJ_TO_KCAL;
+    if (diagnostics) {
+        diagnostics->vdw_evaluations++;
+        diagnostics->vdw_energy_seconds +=
+            chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
+        if (!isnan(conf_data.VDWE))
+            diagnostics->minimum_vdw_energy = min(diagnostics->minimum_vdw_energy, conf_data.VDWE);
+    }
 
     // if not accepted, return
     if (energy_filter[3] < conf_data.VDWE || isnan(conf_data.VDWE)) { // nan energies happen when two atoms are in exactly the same position
         conf_data.accepted = false;
+        if (isnan(conf_data.VDWE)) {
+            conf_data.rejection_stage = RejectionStage::vdw_nan;
+            if (diagnostics)
+                diagnostics->vdw_nan++;
+        } else {
+            conf_data.rejection_stage = RejectionStage::vdw;
+            if (diagnostics)
+                diagnostics->vdw_rejected++;
+        }
         return;
     }
 
     // Get total energy
+    energy_start = chrono::steady_clock::now();
     conf_data.total_energy = pFF_->Energy(false) / n;
 
     if (!isKCAL_)
         conf_data.total_energy *= KJ_TO_KCAL;
+    if (diagnostics) {
+        diagnostics->total_energy_evaluations++;
+        diagnostics->total_energy_seconds +=
+            chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
+        if (!isnan(conf_data.total_energy))
+            diagnostics->minimum_total_energy = min(diagnostics->minimum_total_energy, conf_data.total_energy);
+    }
 
     if (energy_filter[4] < conf_data.total_energy || isnan(conf_data.total_energy)) {
         conf_data.accepted = false;
+        if (isnan(conf_data.total_energy)) {
+            conf_data.rejection_stage = RejectionStage::total_nan;
+            if (diagnostics)
+                diagnostics->total_nan++;
+        } else {
+            conf_data.rejection_stage = RejectionStage::total;
+            if (diagnostics)
+                diagnostics->total_rejected++;
+        }
         return;
     }
 
