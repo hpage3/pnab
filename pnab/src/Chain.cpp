@@ -106,7 +106,8 @@ ConformerData Chain::generateConformerData(double *conf, HelicalParameters &hp, 
 }
 
 TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double *mep_conf,
-                                                        HelicalParameters &hp) {
+                                                        HelicalParameters &hp,
+                                                        const vector<double> *energy_filter) {
     unsigned num_coords = 0;
     for (unsigned i = 0; i < 6; ++i) {
         if (build_strand_[i])
@@ -143,9 +144,22 @@ TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double
     evaluateClassSeamTerms(0, data.cyp_bond_energy, data.cyp_angle_energy,
                            data.cyp_bond_available, data.cyp_angle_available,
                            data.failure_stage);
+    if (energy_filter &&
+        (!data.cyp_bond_available || !isfinite(data.cyp_bond_energy) ||
+         data.cyp_bond_energy > (*energy_filter)[0]))
+        return data;
     evaluateClassSeamTerms(1, data.mep_bond_energy, data.mep_angle_energy,
                            data.mep_bond_available, data.mep_angle_available,
                            data.failure_stage);
+
+    if (energy_filter &&
+        ((!data.mep_bond_available || !isfinite(data.mep_bond_energy) ||
+          data.mep_bond_energy > (*energy_filter)[0]) ||
+         (!data.cyp_angle_available || !isfinite(data.cyp_angle_energy) ||
+          data.cyp_angle_energy > (*energy_filter)[1]) ||
+         (!data.mep_angle_available || !isfinite(data.mep_angle_energy) ||
+          data.mep_angle_energy > (*energy_filter)[1])))
+        return data;
 
     if (data.cyp_bond_available && data.mep_bond_available)
         data.maximum_class_bond_energy = max(data.cyp_bond_energy, data.mep_bond_energy);
@@ -171,12 +185,19 @@ TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double
         data.failure_stage = "torsion_setup";
     }
     pFF_->ClearGroups();
+    if (energy_filter &&
+        (!data.torsion_available || !isfinite(data.torsion_energy) ||
+         data.torsion_energy > (*energy_filter)[2]))
+        return data;
 
     if (pFF_->Setup(combined_chain_, constraintsTot_)) {
         data.vdw_energy = pFF_->E_VDW(false) / nucleotide_count;
         if (!isKCAL_)
             data.vdw_energy *= KJ_TO_KCAL;
         data.vdw_available = true;
+        if (energy_filter &&
+            (isnan(data.vdw_energy) || data.vdw_energy > (*energy_filter)[3]))
+            return data;
         data.total_energy = pFF_->Energy(false) / nucleotide_count;
         if (!isKCAL_)
             data.total_energy *= KJ_TO_KCAL;

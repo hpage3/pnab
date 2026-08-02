@@ -123,6 +123,31 @@ def test_fixed_seed_is_deterministically_reproducible(short_search):
         short_search["proposal_trace"], sort_keys=True)
 
 
+def test_fixed_seed_energy_rejection_trace_matches_preoptimization_bytes():
+    result = _search(steps=1000)
+    assert result["proposal_counts_by_class_and_rotor"] == {
+        "CYP": [250, 250, 279, 250],
+        "MEP": [247, 241, 245, 238],
+    }
+    assert result["rollback_counts"] == {
+        "transitions": 980,
+        "CYP_coordinate_buffer": 980,
+        "MEP_coordinate_buffer": 980,
+        "exact": 980,
+    }
+    assert result["first_failure_distribution"] == {
+        "distance_transition": 980,
+        "CYP_closure": 14,
+        "MEP_closure": 2,
+        "CYP_bond": 4,
+    }
+    assert result["accepted_candidates"] == []
+    trace_bytes = json.dumps(result["proposal_trace"], sort_keys=True).encode()
+    assert hashlib.sha256(trace_bytes).hexdigest() == (
+        "6c9f35152c3efc40f0d1351dd4533e308b9776e7434b676d818b8e7103a65ead"
+    )
+
+
 def test_legacy_monte_carlo_output_is_unchanged(tmp_path):
     runtime, backbone, bases, helical = _runtime(steps=100, seed=0)
     runtime.search_algorithm = "monte carlo search"

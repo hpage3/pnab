@@ -135,10 +135,13 @@ namespace PNAB {
         * CYP coordinates are assigned to strands A/C/E and MEP coordinates to
         * B/D/F. This diagnostic path evaluates both representative seam classes
         * and all whole-system terms without applying production thresholds.
+        * An optional filter allows the Monte Carlo caller to stop after the
+        * first already-determined rejection while preserving evaluation order.
         * The legacy single-buffer generateConformerData method is unchanged.
         */
         PNAB::TwoClassEnergyData generateTwoClassConformerData(
-            double *cyp_conf, double *mep_conf, PNAB::HelicalParameters &hp);
+            double *cyp_conf, double *mep_conf, PNAB::HelicalParameters &hp,
+            const std::vector<double> *energy_filter = nullptr);
 
     private:
         std::vector<OpenBabel::OBMol> v_chain_ = std::vector<OpenBabel::OBMol>(6); //!< @brief A vector of OpenBabel::OBMol containing the molecules for each strand in the system

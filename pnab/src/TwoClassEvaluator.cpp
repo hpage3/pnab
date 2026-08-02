@@ -443,7 +443,7 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
             if (failure_stage == "none") {
                 TwoClassEnergyData energy = chain.generateTwoClassConformerData(
                     cyp->molecule.GetCoordinates(), mep->molecule.GetCoordinates(),
-                    helical_params_);
+                    helical_params_, &runtime_params_.energy_filter);
                 failure_stage = acceptanceFailureStage(current_cyp_closure,
                                                        current_mep_closure, &energy);
                 if (failure_stage == "none") {
