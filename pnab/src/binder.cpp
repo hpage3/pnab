@@ -8,10 +8,118 @@
 #include <pybind11/iostream.h>
 
 #include "ConformationSearch.h"
+#include "TwoClassEvaluator.h"
 
 namespace py = pybind11;
 
 namespace PNAB {
+    namespace {
+        py::list schemaToPython(const std::vector<RotorSchemaEntry> &schema) {
+            py::list output;
+            for (const auto &entry : schema) {
+                py::dict item;
+                item["quartet_indices"] = entry.quartet_indices;
+                item["quartet_roles"] = entry.quartet_roles;
+                item["central_atom_roles"] = entry.central_atom_roles;
+                item["bond_order"] = entry.bond_order;
+                item["rotating_atom_indices"] = entry.rotating_atom_indices;
+                item["rotating_atom_name_mask"] = entry.rotating_atom_name_mask;
+                output.append(item);
+            }
+            return output;
+        }
+
+        std::string rejectionStageName(RejectionStage stage) {
+            switch (stage) {
+                case RejectionStage::distance_transition: return "distance_transition";
+                case RejectionStage::distance: return "distance";
+                case RejectionStage::duplicate: return "duplicate";
+                case RejectionStage::bond: return "bond";
+                case RejectionStage::angle: return "angle";
+                case RejectionStage::torsion: return "torsion";
+                case RejectionStage::vdw: return "vdw";
+                case RejectionStage::vdw_nan: return "vdw_nan";
+                case RejectionStage::total: return "total";
+                case RejectionStage::total_nan: return "total_nan";
+                default: return "none";
+            }
+        }
+
+        py::dict twoClassResultToPython(const TwoClassEvaluationResult &result) {
+            py::dict output;
+            py::dict requested;
+            requested["CYP"] = result.requested_cyp_angles;
+            requested["MEP"] = result.requested_mep_angles;
+            output["requested_angles_degrees"] = requested;
+            py::dict measured;
+            measured["CYP"] = result.measured_cyp_angles;
+            measured["MEP"] = result.measured_mep_angles;
+            output["measured_angles_degrees"] = measured;
+            py::dict closures;
+            closures["CYP"] = result.cyp_closure_distance;
+            closures["MEP"] = result.mep_closure_distance;
+            output["closure_distances_angstrom"] = closures;
+            py::dict endpoints;
+            endpoints["CYP"] = result.cyp_closure_endpoints;
+            endpoints["MEP"] = result.mep_closure_endpoints;
+            output["closure_endpoint_indices"] = endpoints;
+
+            py::dict schemas;
+            schemas["CYP"] = schemaToPython(result.cyp_rotor_schema);
+            schemas["MEP"] = schemaToPython(result.mep_rotor_schema);
+            output["rotor_schemas"] = schemas;
+            output["rotor_schemas_correspond"] = result.rotor_schemas_correspond;
+            output["coordinate_buffers_distinct"] = result.coordinate_buffers_distinct;
+            py::dict atom_counts;
+            atom_counts["CYP"] = result.cyp_base_unit_atom_count;
+            atom_counts["MEP"] = result.mep_base_unit_atom_count;
+            output["base_unit_atom_counts"] = atom_counts;
+
+            const auto &energy = result.two_class_energy;
+            py::dict seam;
+            seam["CYP_bond_kcal_per_mol"] = energy.cyp_bond_energy;
+            seam["CYP_angle_kcal_per_mol"] = energy.cyp_angle_energy;
+            seam["MEP_bond_kcal_per_mol"] = energy.mep_bond_energy;
+            seam["MEP_angle_kcal_per_mol"] = energy.mep_angle_energy;
+            seam["maximum_class_bond_kcal_per_mol"] = energy.maximum_class_bond_energy;
+            seam["maximum_class_angle_kcal_per_mol"] = energy.maximum_class_angle_energy;
+            output["class_seam_energies"] = seam;
+            py::dict whole;
+            whole["torsion_kcal_per_mol_per_nucleotide"] = energy.torsion_energy;
+            whole["vdw_kcal_per_mol_per_nucleotide"] = energy.vdw_energy;
+            whole["total_kcal_per_mol_per_nucleotide"] = energy.total_energy;
+            output["whole_system_energies"] = whole;
+            py::dict availability;
+            availability["CYP_bond"] = energy.cyp_bond_available;
+            availability["CYP_angle"] = energy.cyp_angle_available;
+            availability["MEP_bond"] = energy.mep_bond_available;
+            availability["MEP_angle"] = energy.mep_angle_available;
+            availability["torsion"] = energy.torsion_available;
+            availability["vdw"] = energy.vdw_available;
+            availability["total"] = energy.total_available;
+            output["metric_availability"] = availability;
+            output["failure_stage"] = energy.failure_stage;
+            output["strand_coordinate_classes"] = energy.strand_coordinate_classes;
+            output["strand_backbone_probe_coordinates"] = energy.strand_backbone_probe_coordinates;
+            output["strand_atom_counts"] = energy.strand_atom_counts;
+            output["combined_atom_count"] = energy.combined_atom_count;
+            output["torsion_constraints_validity"] =
+                "valid: constructed from unchanged class-specific topology and atom indices; coordinate-buffer selection does not change torsion groups";
+
+            const auto &legacy = result.legacy_shared_coordinate_reference;
+            py::dict legacy_output;
+            legacy_output["bond_kcal_per_mol"] = legacy.bondE;
+            legacy_output["angle_kcal_per_mol"] = legacy.angleE;
+            legacy_output["torsion_kcal_per_mol_per_nucleotide"] = legacy.torsionE;
+            legacy_output["vdw_kcal_per_mol_per_nucleotide"] = legacy.VDWE;
+            legacy_output["total_kcal_per_mol_per_nucleotide"] = legacy.total_energy;
+            legacy_output["accepted_with_unbounded_filters"] = legacy.accepted;
+            legacy_output["failure_stage"] = rejectionStageName(legacy.rejection_stage);
+            legacy_output["combined_atom_count"] = legacy.molecule.NumAtoms();
+            output["legacy_shared_coordinate_reference"] = legacy_output;
+            return output;
+        }
+    }
     /**
      * @brief A wrapper function to run the search algorithm code from python
      *
@@ -36,6 +144,21 @@ namespace PNAB {
 
         return output;
 
+    }
+
+    /** Deterministically evaluate independent CYP and MEP four-angle vectors. */
+    py::dict evaluate_two_class(PNAB::RuntimeParameters runtime_params,
+                                PNAB::Backbone &py_backbone,
+                                std::vector<PNAB::Base> py_bases,
+                                PNAB::HelicalParameters hp,
+                                std::vector<double> cyp_angles,
+                                std::vector<double> mep_angles) {
+        Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
+                          py_backbone.linker, py_backbone.fixed_bonds);
+        Bases bases(py_bases);
+        hp.computeHelicalParameters();
+        TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
+        return twoClassResultToPython(evaluator.evaluate(cyp_angles, mep_angles));
     }
 
     /**
@@ -121,5 +244,10 @@ namespace PNAB {
         m.def("run", &PNAB::run, py::arg("runtime_params"), py::arg("backbone"), py::arg("bases"),
                                  py::arg("helical_params"), py::arg("prefix") = "run", py::arg("verbose") = true,
                                  py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>());
+        m.def("evaluate_two_class", &PNAB::evaluate_two_class,
+              py::arg("runtime_params"), py::arg("backbone"), py::arg("bases"),
+              py::arg("helical_params"), py::arg("cyp_angles"), py::arg("mep_angles"),
+              py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
+              "Deterministically evaluate independent CYP and MEP four-angle vectors in degrees.");
     }
 }

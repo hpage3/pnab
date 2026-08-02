@@ -56,11 +56,12 @@ Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> str
             setupChain(v_bases[i%2], v_chain_[i], v_new_bond_ids_[i], v_deleted_atoms_ids_[i], v_num_bu_A_mol_atoms_[i], v_bb_start_index_[i],
                        v_base_coords_vec_[i], v_fixed_bonds[i], backbone, i);
             std::sort(v_deleted_atoms_ids_[i].begin(), v_deleted_atoms_ids_[i].end());
-            setupFFConstraints(v_chain_[i], v_new_bond_ids_[i], v_fixed_bonds[i], offset);
+            setupFFConstraints(v_chain_[i], v_new_bond_ids_[i], v_fixed_bonds[i], offset, i);
             offset += v_chain_[i].NumAtoms();
             combined_chain_ += v_chain_[i];
         }
     }
+    setupClassSeamConstraints();
 }
 
 
@@ -100,6 +101,93 @@ ConformerData Chain::generateConformerData(double *conf, HelicalParameters &hp, 
     }
 
     delete[] xyz;
+
+    return data;
+}
+
+TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double *mep_conf,
+                                                        HelicalParameters &hp) {
+    unsigned num_coords = 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        if (build_strand_[i])
+            num_coords += v_chain_[i].NumAtoms() * 3;
+    }
+    vector<double> xyz(num_coords);
+
+    TwoClassEnergyData data;
+    for (unsigned i = 0; i < 6; ++i) {
+        if (!build_strand_[i])
+            continue;
+        double *class_conf = (i % 2 == 0) ? cyp_conf : mep_conf;
+        setCoordsForChain(xyz.data(), class_conf, hp, v_num_bu_A_mol_atoms_[i],
+                          v_bb_start_index_[i], v_base_coords_vec_[i],
+                          v_deleted_atoms_ids_[i], i, true);
+        data.strand_coordinate_classes.push_back(i % 2 == 0 ? "CYP" : "MEP");
+        data.strand_atom_counts.push_back(v_chain_[i].NumAtoms());
+    }
+
+    combined_chain_.SetCoordinates(xyz.data());
+    data.combined_atom_count = combined_chain_.NumAtoms();
+
+    unsigned offset = 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        if (!build_strand_[i])
+            continue;
+        unsigned probe_index = offset + v_bb_start_index_[i][0];
+        vector3 probe = combined_chain_.GetAtom(probe_index)->GetVector();
+        data.strand_backbone_probe_coordinates.push_back(
+            {{probe.GetX(), probe.GetY(), probe.GetZ()}});
+        offset += v_chain_[i].NumAtoms();
+    }
+
+    evaluateClassSeamTerms(0, data.cyp_bond_energy, data.cyp_angle_energy,
+                           data.cyp_bond_available, data.cyp_angle_available,
+                           data.failure_stage);
+    evaluateClassSeamTerms(1, data.mep_bond_energy, data.mep_angle_energy,
+                           data.mep_bond_available, data.mep_angle_available,
+                           data.failure_stage);
+
+    if (data.cyp_bond_available && data.mep_bond_available)
+        data.maximum_class_bond_energy = max(data.cyp_bond_energy, data.mep_bond_energy);
+    if (data.cyp_angle_available && data.mep_angle_available)
+        data.maximum_class_angle_energy = max(data.cyp_angle_energy, data.mep_angle_energy);
+
+    unsigned nucleotide_count = n_chains_ * chain_length_;
+    for (int i = 0; i < static_cast<int>(all_torsions_.size()); ++i) {
+        if (is_fixed_bond[i])
+            continue;
+        OBBitVec bit;
+        for (auto atom_index : all_torsions_[i])
+            bit.SetBitOn(atom_index);
+        pFF_->AddIntraGroup(bit);
+    }
+    constraintsTor_.AddIgnore(0);
+    if (pFF_->Setup(combined_chain_, constraintsTor_)) {
+        data.torsion_energy = pFF_->E_Torsion(false) / nucleotide_count;
+        if (!isKCAL_)
+            data.torsion_energy *= KJ_TO_KCAL;
+        data.torsion_available = true;
+    } else if (data.failure_stage == "none") {
+        data.failure_stage = "torsion_setup";
+    }
+    pFF_->ClearGroups();
+
+    if (pFF_->Setup(combined_chain_, constraintsTot_)) {
+        data.vdw_energy = pFF_->E_VDW(false) / nucleotide_count;
+        if (!isKCAL_)
+            data.vdw_energy *= KJ_TO_KCAL;
+        data.vdw_available = true;
+        data.total_energy = pFF_->Energy(false) / nucleotide_count;
+        if (!isKCAL_)
+            data.total_energy *= KJ_TO_KCAL;
+        data.total_available = true;
+        if (isnan(data.vdw_energy) && data.failure_stage == "none")
+            data.failure_stage = "vdw_nan";
+        if (isnan(data.total_energy) && data.failure_stage == "none")
+            data.failure_stage = "total_nan";
+    } else if (data.failure_stage == "none") {
+        data.failure_stage = "whole_system_setup";
+    }
 
     return data;
 }
@@ -490,7 +578,9 @@ void Chain::setupChain(std::vector<PNAB::Base> &strand, OpenBabel::OBMol &chain,
 
 };
 
-void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &new_bond_ids, std::vector<std::vector<unsigned>> &fixed_bonds_vec, unsigned offset) {
+void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &new_bond_ids,
+                               std::vector<std::vector<unsigned>> &fixed_bonds_vec,
+                               unsigned offset, unsigned chain_index) {
 
     map<unsigned, unsigned> residue_map;
     FOR_RESIDUES_OF_MOL(r, chain) {
@@ -500,6 +590,24 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
     }
 
     vector<int> bond_atoms;
+
+    unsigned class_index = chain_index % 2;
+    if (!class_seam_available_[class_index] && chain_length_ != 1 && new_bond_ids.size() >= 2) {
+        OBAtom* atom1 = chain.GetAtomById(new_bond_ids[0]);
+        OBAtom* atom2 = chain.GetAtomById(new_bond_ids[1]);
+        class_bond_atoms_[class_index] = {atom1->GetIdx() + offset, atom2->GetIdx() + offset};
+        FOR_NBORS_OF_ATOM(nbr, atom2) {
+            if (nbr->GetIdx() != atom1->GetIdx())
+                class_angles_[class_index].push_back(
+                    {atom1->GetIdx() + offset, atom2->GetIdx() + offset, nbr->GetIdx() + offset});
+        }
+        FOR_NBORS_OF_ATOM(nbr, atom1) {
+            if (nbr->GetIdx() != atom2->GetIdx())
+                class_angles_[class_index].push_back(
+                    {atom2->GetIdx() + offset, atom1->GetIdx() + offset, nbr->GetIdx() + offset});
+        }
+        class_seam_available_[class_index] = true;
+    }
 
     // Determine the bond and angle atoms only for the first strand
     if (offset == 0) {
@@ -578,10 +686,62 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
     }
 }
 
+void Chain::setupClassSeamConstraints() {
+    for (unsigned class_index = 0; class_index < 2; ++class_index) {
+        if (!class_seam_available_[class_index])
+            continue;
+        FOR_ATOMS_OF_MOL(atom, combined_chain_) {
+            if (find(class_bond_atoms_[class_index].begin(), class_bond_atoms_[class_index].end(),
+                     atom->GetIdx()) == class_bond_atoms_[class_index].end())
+                class_bond_constraints_[class_index].AddIgnore(atom->GetIdx());
+        }
+    }
+}
+
+bool Chain::evaluateClassSeamTerms(unsigned class_index, double &bond_energy, double &angle_energy,
+                                   bool &bond_available, bool &angle_available,
+                                   string &failure_stage) {
+    string label = class_index == 0 ? "cyp" : "mep";
+    if (!class_seam_available_[class_index]) {
+        if (failure_stage == "none")
+            failure_stage = label + "_seam_unavailable";
+        return false;
+    }
+
+    if (pFF_->Setup(combined_chain_, class_bond_constraints_[class_index])) {
+        bond_energy = pFF_->E_Bond(false);
+        if (!isKCAL_)
+            bond_energy *= KJ_TO_KCAL;
+        bond_available = true;
+    } else if (failure_stage == "none") {
+        failure_stage = label + "_bond_setup";
+    }
+
+    OBBitVec empty_group;
+    pFF_->AddIntraGroup(empty_group);
+    for (auto triple : class_angles_[class_index]) {
+        OBBitVec bit;
+        for (auto atom_index : triple)
+            bit.SetBitOn(atom_index);
+        pFF_->AddIntraGroup(bit);
+    }
+    if (pFF_->Setup(combined_chain_, constraintsAng_)) {
+        angle_energy = pFF_->E_Angle(false);
+        if (!isKCAL_)
+            angle_energy *= KJ_TO_KCAL;
+        angle_available = true;
+    } else if (failure_stage == "none") {
+        failure_stage = label + "_angle_setup";
+    }
+    pFF_->ClearGroups();
+    return bond_available && angle_available;
+}
+
 void Chain::setCoordsForChain(double *xyz, double *conf, PNAB::HelicalParameters &hp,
                               std::vector<unsigned> &num_bu_atoms,
                               std::vector<unsigned> &bb_start_index, std::vector<double *> &base_coords_vec,
-                              std::vector<unsigned> &deleted_atoms_ids, unsigned chain_index) {
+                              std::vector<unsigned> &deleted_atoms_ids, unsigned chain_index,
+                              bool class_specific_backbone) {
 
     // Rotation for hexad
     double twist = chain_index * 60.0 * DEG_TO_RAD;
@@ -642,7 +802,7 @@ void Chain::setCoordsForChain(double *xyz, double *conf, PNAB::HelicalParameters
         }
 
         // Set the coordinates for backbone
-        unsigned monomer_index = monomer_bb_index_range_[0] - 1;
+        unsigned monomer_index = class_specific_backbone ? r - 1 : monomer_bb_index_range_[0] - 1;
         for (unsigned bbI = r - 1; bbI < n; bbI++) {
             if (deleted_atoms_ids.empty() || bbI + local_offset + 1 != deleted_atoms_ids[deleted_atom_index] + 1) {
                 vector3 v3;

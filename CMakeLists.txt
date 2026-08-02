@@ -30,6 +30,7 @@ set(SOURCE_FILES
         ${SOURCE_DIR}/Containers.cpp
         ${SOURCE_DIR}/Chain.cpp
         ${SOURCE_DIR}/ConformationSearch.cpp
+        ${SOURCE_DIR}/TwoClassEvaluator.cpp
         )
 
 # pybind11

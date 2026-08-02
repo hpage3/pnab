@@ -6,6 +6,8 @@
 #define PNAB_CHAIN_H
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <openbabel/forcefield.h>
 #include <openbabel/rotor.h>
 #include <openbabel/generic.h>
@@ -14,6 +16,31 @@
 #define KJ_TO_KCAL 0.239006
 
 namespace PNAB {
+
+    /** Diagnostic energy and coordinate data for an opt-in two-class conformer. */
+    struct TwoClassEnergyData {
+        double cyp_bond_energy = std::numeric_limits<double>::quiet_NaN();
+        double cyp_angle_energy = std::numeric_limits<double>::quiet_NaN();
+        double mep_bond_energy = std::numeric_limits<double>::quiet_NaN();
+        double mep_angle_energy = std::numeric_limits<double>::quiet_NaN();
+        double maximum_class_bond_energy = std::numeric_limits<double>::quiet_NaN();
+        double maximum_class_angle_energy = std::numeric_limits<double>::quiet_NaN();
+        double torsion_energy = std::numeric_limits<double>::quiet_NaN();
+        double vdw_energy = std::numeric_limits<double>::quiet_NaN();
+        double total_energy = std::numeric_limits<double>::quiet_NaN();
+        bool cyp_bond_available = false;
+        bool cyp_angle_available = false;
+        bool mep_bond_available = false;
+        bool mep_angle_available = false;
+        bool torsion_available = false;
+        bool vdw_available = false;
+        bool total_available = false;
+        std::string failure_stage = "none";
+        std::vector<std::string> strand_coordinate_classes;
+        std::vector<std::array<double, 3>> strand_backbone_probe_coordinates;
+        std::vector<unsigned> strand_atom_counts;
+        unsigned combined_atom_count = 0;
+    };
 
     /**
     * @brief A class for building nucleic acid strands and evaluating their energies
@@ -101,6 +128,17 @@ namespace PNAB {
                                                   std::vector<double> energy_filter,
                                                   PNAB::SearchDiagnostics *diagnostics = nullptr);
 
+        /**
+        * @brief Deterministically build and evaluate a two-class conformer.
+        *
+        * CYP coordinates are assigned to strands A/C/E and MEP coordinates to
+        * B/D/F. This diagnostic path evaluates both representative seam classes
+        * and all whole-system terms without applying production thresholds.
+        * The legacy single-buffer generateConformerData method is unchanged.
+        */
+        PNAB::TwoClassEnergyData generateTwoClassConformerData(
+            double *cyp_conf, double *mep_conf, PNAB::HelicalParameters &hp);
+
     private:
         std::vector<OpenBabel::OBMol> v_chain_ = std::vector<OpenBabel::OBMol>(6); //!< @brief A vector of OpenBabel::OBMol containing the molecules for each strand in the system
         OpenBabel::OBMol combined_chain_; //!< @brief An OpenBabel::OBMol molecule containing the structure of the whole system
@@ -135,6 +173,11 @@ namespace PNAB {
                                                all_torsions_; //!< @brief A vector of the vector of atom indices forming all the torsions for which we need to compute the energy
         std::vector<bool> is_fixed_bond; //!< @brief A vector containing whether the torsional energy term is for a fixed rotatable bond or not
         std::vector<bool> build_strand_; //!< @brief A vector containing whether a given strand should be built
+
+        std::array<std::vector<unsigned>, 2> class_bond_atoms_; //!< @brief Global atom indices for representative CYP and MEP seam bonds
+        std::array<std::vector<std::vector<unsigned>>, 2> class_angles_; //!< @brief Global atom triples for representative CYP and MEP seam angles
+        std::array<bool, 2> class_seam_available_{{false, false}}; //!< @brief Whether a representative seam exists for each class
+        std::array<OpenBabel::OBFFConstraints, 2> class_bond_constraints_; //!< @brief Class-specific seam bond constraints
 
         OpenBabel::OBFFConstraints constraintsBond_, //!< @brief Setting all atoms not forming the new bond between the first two nucleotides to be ignored during bond energy computation
                                    constraintsAng_, //!< @brief An empty constraint object for angles; Energy groups are used for the angle terms
@@ -207,7 +250,17 @@ namespace PNAB {
         * @sa fillConformerEnergyData
         *
         */
-        void setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &new_bond_ids, std::vector<std::vector<unsigned>> &fixed_bonds_vec, unsigned offset = 0);
+        void setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &new_bond_ids,
+                                std::vector<std::vector<unsigned>> &fixed_bonds_vec,
+                                unsigned offset = 0, unsigned chain_index = 0);
+
+        /** Build class-specific seam constraints after the complete topology exists. */
+        void setupClassSeamConstraints();
+
+        /** Evaluate one class's representative seam bond and angle terms. */
+        bool evaluateClassSeamTerms(unsigned class_index, double &bond_energy, double &angle_energy,
+                                    bool &bond_available, bool &angle_available,
+                                    std::string &failure_stage);
 
         /**
         * @brief Set the coordinates for each strand in the system
@@ -232,7 +285,8 @@ namespace PNAB {
         */
         void setCoordsForChain(double *xyz, double *conf, PNAB::HelicalParameters &hp, std::vector<unsigned> &num_bu_atoms,
                                std::vector<unsigned> &bb_start_index, std::vector<double *> &base_coords_vec,
-                               std::vector<unsigned> &deleted_atoms_ids, unsigned chain_index);
+                               std::vector<unsigned> &deleted_atoms_ids, unsigned chain_index,
+                               bool class_specific_backbone = false);
 
         /**
         * @brief Orders the residues in the molecules correctly
