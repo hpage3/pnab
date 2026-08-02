@@ -76,6 +76,22 @@ namespace PNAB {
         std::string pdb_path;
     };
 
+    /** Scalar-only observational snapshot of a candidate that reached energy evaluation. */
+    struct TwoClassLedgerCandidate {
+        std::uint64_t proposal_index = 0;
+        std::uint64_t candidate_sequence_number = 0;
+        bool initial_seed = false;
+        std::vector<double> requested_cyp_angles;
+        std::vector<double> requested_mep_angles;
+        std::vector<double> measured_cyp_angles;
+        std::vector<double> measured_mep_angles;
+        double cyp_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double mep_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        TwoClassEnergyData energy;
+        std::string first_failure_stage = "none";
+        bool accepted = false;
+    };
+
     struct TwoClassMonteCarloResult {
         TwoClassEvaluationResult initial_evaluation;
         bool initial_accepted = false;
@@ -90,6 +106,8 @@ namespace PNAB {
         std::map<std::string, std::uint64_t> first_failure_counts;
         std::vector<TwoClassProposalDiagnostic> proposal_trace;
         std::vector<TwoClassAcceptedCandidate> accepted_candidates;
+        bool ledger_capture_enabled = false;
+        std::vector<TwoClassLedgerCandidate> ledger_candidates;
         double runtime_seconds = 0.0;
     };
 
@@ -110,7 +128,8 @@ namespace PNAB {
         TwoClassMonteCarloResult runMonteCarlo(
             const std::vector<double> &initial_cyp_angles,
             const std::vector<double> &initial_mep_angles,
-            const std::string &output_prefix = "");
+            const std::string &output_prefix = "",
+            bool capture_ledger = false);
 
     private:
         struct ClassUnitState {
@@ -140,6 +159,15 @@ namespace PNAB {
                                            const TwoClassEnergyData *energy) const;
         void writeAcceptedCandidate(TwoClassAcceptedCandidate &candidate,
                                     const std::string &output_prefix) const;
+        void captureLedgerCandidate(TwoClassMonteCarloResult &result,
+                                    std::uint64_t proposal_index, bool initial_seed,
+                                    const std::vector<double> &requested_cyp,
+                                    const std::vector<double> &requested_mep,
+                                    const std::vector<double> &measured_cyp,
+                                    const std::vector<double> &measured_mep,
+                                    double cyp_closure, double mep_closure,
+                                    const TwoClassEnergyData &energy,
+                                    const std::string &failure_stage) const;
     };
 }
 

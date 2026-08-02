@@ -134,6 +134,38 @@ namespace PNAB {
             return output;
         }
 
+        py::dict twoClassLedgerCandidateToPython(const TwoClassLedgerCandidate &item) {
+            py::dict candidate;
+            candidate["proposal_index"] = item.proposal_index;
+            candidate["candidate_sequence_number"] = item.candidate_sequence_number;
+            candidate["initial_seed"] = item.initial_seed;
+            py::dict requested;
+            requested["CYP"] = item.requested_cyp_angles;
+            requested["MEP"] = item.requested_mep_angles;
+            candidate["requested_angles_degrees"] = requested;
+            py::dict measured;
+            measured["CYP"] = item.measured_cyp_angles;
+            measured["MEP"] = item.measured_mep_angles;
+            candidate["measured_angles_degrees"] = measured;
+            py::dict closures;
+            closures["CYP"] = item.cyp_closure_distance;
+            closures["MEP"] = item.mep_closure_distance;
+            candidate["closure_distances_angstrom"] = closures;
+            candidate["energies"] = twoClassEnergyToPython(item.energy);
+            py::dict availability;
+            availability["CYP_bond"] = item.energy.cyp_bond_available;
+            availability["MEP_bond"] = item.energy.mep_bond_available;
+            availability["CYP_angle"] = item.energy.cyp_angle_available;
+            availability["MEP_angle"] = item.energy.mep_angle_available;
+            availability["torsion"] = item.energy.torsion_available;
+            availability["VDW"] = item.energy.vdw_available;
+            availability["total"] = item.energy.total_available;
+            candidate["metric_availability"] = availability;
+            candidate["first_failure_stage"] = item.first_failure_stage;
+            candidate["accepted_under_current_rules"] = item.accepted;
+            return candidate;
+        }
+
         py::dict twoClassMonteCarloToPython(const TwoClassMonteCarloResult &result) {
             py::dict output;
             output["mode"] = "two_class_monte_carlo";
@@ -215,6 +247,12 @@ namespace PNAB {
                 accepted.append(candidate);
             }
             output["accepted_candidates"] = accepted;
+            if (result.ledger_capture_enabled) {
+                py::list ledger;
+                for (const auto &item : result.ledger_candidates)
+                    ledger.append(twoClassLedgerCandidateToPython(item));
+                output["ledger_candidates"] = ledger;
+            }
             return output;
         }
     }
@@ -266,14 +304,15 @@ namespace PNAB {
                                        PNAB::HelicalParameters hp,
                                        std::vector<double> initial_cyp_angles,
                                        std::vector<double> initial_mep_angles,
-                                       std::string output_prefix = "") {
+                                       std::string output_prefix = "",
+                                       bool capture_ledger = false) {
         Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
                           py_backbone.linker, py_backbone.fixed_bonds);
         Bases bases(py_bases);
         hp.computeHelicalParameters();
         TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
         return twoClassMonteCarloToPython(evaluator.runMonteCarlo(
-            initial_cyp_angles, initial_mep_angles, output_prefix));
+            initial_cyp_angles, initial_mep_angles, output_prefix, capture_ledger));
     }
 
     /**
@@ -368,6 +407,7 @@ namespace PNAB {
               py::arg("runtime_params"), py::arg("backbone"), py::arg("bases"),
               py::arg("helical_params"), py::arg("initial_cyp_angles"),
               py::arg("initial_mep_angles"), py::arg("output_prefix") = "",
+              py::arg("capture_ledger") = false,
               py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
               "Run the opt-in independent CYP/MEP eight-component Monte Carlo search.");
     }

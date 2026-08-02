@@ -300,10 +300,52 @@ void TwoClassEvaluator::writeAcceptedCandidate(TwoClassAcceptedCandidate &candid
     candidate.pdb_path = path.str();
 }
 
+void TwoClassEvaluator::captureLedgerCandidate(
+    TwoClassMonteCarloResult &result, uint64_t proposal_index, bool initial_seed,
+    const vector<double> &requested_cyp, const vector<double> &requested_mep,
+    const vector<double> &measured_cyp, const vector<double> &measured_mep,
+    double cyp_closure, double mep_closure, const TwoClassEnergyData &energy,
+    const string &failure_stage) const {
+    if (!result.ledger_capture_enabled)
+        return;
+    TwoClassLedgerCandidate candidate;
+    candidate.proposal_index = proposal_index;
+    candidate.candidate_sequence_number = result.ledger_candidates.size() + 1;
+    candidate.initial_seed = initial_seed;
+    candidate.requested_cyp_angles = requested_cyp;
+    candidate.requested_mep_angles = requested_mep;
+    candidate.measured_cyp_angles = measured_cyp;
+    candidate.measured_mep_angles = measured_mep;
+    candidate.cyp_closure_distance = cyp_closure;
+    candidate.mep_closure_distance = mep_closure;
+    // Copy only scalar observations. In particular, do not retain or copy the
+    // full six-strand molecule merely to serialize the ledger.
+    candidate.energy.cyp_bond_energy = energy.cyp_bond_energy;
+    candidate.energy.mep_bond_energy = energy.mep_bond_energy;
+    candidate.energy.cyp_angle_energy = energy.cyp_angle_energy;
+    candidate.energy.mep_angle_energy = energy.mep_angle_energy;
+    candidate.energy.maximum_class_bond_energy = energy.maximum_class_bond_energy;
+    candidate.energy.maximum_class_angle_energy = energy.maximum_class_angle_energy;
+    candidate.energy.torsion_energy = energy.torsion_energy;
+    candidate.energy.vdw_energy = energy.vdw_energy;
+    candidate.energy.total_energy = energy.total_energy;
+    candidate.energy.cyp_bond_available = energy.cyp_bond_available;
+    candidate.energy.mep_bond_available = energy.mep_bond_available;
+    candidate.energy.cyp_angle_available = energy.cyp_angle_available;
+    candidate.energy.mep_angle_available = energy.mep_angle_available;
+    candidate.energy.torsion_available = energy.torsion_available;
+    candidate.energy.vdw_available = energy.vdw_available;
+    candidate.energy.total_available = energy.total_available;
+    candidate.first_failure_stage = failure_stage;
+    candidate.accepted = failure_stage == "none";
+    result.ledger_candidates.push_back(candidate);
+}
+
 TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
     const vector<double> &initial_cyp_angles,
     const vector<double> &initial_mep_angles,
-    const string &output_prefix) {
+    const string &output_prefix,
+    bool capture_ledger) {
     if (runtime_params_.energy_filter.size() != 5)
         throw runtime_error("Two-class Monte Carlo requires exactly five energy thresholds");
     if (!(runtime_params_.monte_carlo_temperature > 0.0))
@@ -311,12 +353,24 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
 
     auto wall_start = chrono::steady_clock::now();
     TwoClassMonteCarloResult result;
+    result.ledger_capture_enabled = capture_ledger;
     result.initial_evaluation = evaluate(initial_cyp_angles, initial_mep_angles);
     result.initial_first_failure_stage = acceptanceFailureStage(
         result.initial_evaluation.cyp_closure_distance,
         result.initial_evaluation.mep_closure_distance,
         &result.initial_evaluation.two_class_energy);
     result.initial_accepted = result.initial_first_failure_stage == "none";
+    if (result.initial_evaluation.cyp_closure_distance <= runtime_params_.max_distance &&
+        result.initial_evaluation.mep_closure_distance <= runtime_params_.max_distance) {
+        captureLedgerCandidate(
+            result, 0, true, initial_cyp_angles, initial_mep_angles,
+            result.initial_evaluation.measured_cyp_angles,
+            result.initial_evaluation.measured_mep_angles,
+            result.initial_evaluation.cyp_closure_distance,
+            result.initial_evaluation.mep_closure_distance,
+            result.initial_evaluation.two_class_energy,
+            result.initial_first_failure_stage);
+    }
     if (runtime_params_.num_steps == 0) {
         result.runtime_seconds = chrono::duration<double>(
             chrono::steady_clock::now() - wall_start).count();
@@ -446,6 +500,10 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
                     helical_params_, &runtime_params_.energy_filter);
                 failure_stage = acceptanceFailureStage(current_cyp_closure,
                                                        current_mep_closure, &energy);
+                captureLedgerCandidate(
+                    result, result.proposals, false, current_cyp, current_mep,
+                    measured_cyp, measured_mep, current_cyp_closure,
+                    current_mep_closure, energy, failure_stage);
                 if (failure_stage == "none") {
                     TwoClassAcceptedCandidate candidate;
                     candidate.proposal_index = result.proposals;
