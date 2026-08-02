@@ -7,6 +7,7 @@
 
 #include <array>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -43,6 +44,55 @@ namespace PNAB {
         ConformerData legacy_shared_coordinate_reference;
     };
 
+    struct TwoClassProposalDiagnostic {
+        std::uint64_t proposal_index = 0;
+        std::vector<std::string> changed_components;
+        std::vector<double> requested_cyp_angles;
+        std::vector<double> requested_mep_angles;
+        std::vector<double> measured_cyp_angles;
+        std::vector<double> measured_mep_angles;
+        double cyp_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double mep_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double maximum_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double previous_maximum_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double transition_probability = std::numeric_limits<double>::quiet_NaN();
+        double sampled_random = std::numeric_limits<double>::quiet_NaN();
+        bool transition_accepted = false;
+        bool rollback = false;
+        bool rollback_exact = false;
+        std::string first_failure_stage = "none";
+    };
+
+    struct TwoClassAcceptedCandidate {
+        std::uint64_t proposal_index = 0;
+        std::vector<double> requested_cyp_angles;
+        std::vector<double> requested_mep_angles;
+        std::vector<double> measured_cyp_angles;
+        std::vector<double> measured_mep_angles;
+        double cyp_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double mep_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        double maximum_closure_distance = std::numeric_limits<double>::quiet_NaN();
+        TwoClassEnergyData energy;
+        std::string pdb_path;
+    };
+
+    struct TwoClassMonteCarloResult {
+        TwoClassEvaluationResult initial_evaluation;
+        bool initial_accepted = false;
+        std::string initial_first_failure_stage = "none";
+        std::uint64_t proposals = 0;
+        std::array<std::uint64_t, 4> cyp_rotor_proposal_counts{{0, 0, 0, 0}};
+        std::array<std::uint64_t, 4> mep_rotor_proposal_counts{{0, 0, 0, 0}};
+        std::uint64_t rollback_count = 0;
+        std::uint64_t cyp_coordinate_rollback_count = 0;
+        std::uint64_t mep_coordinate_rollback_count = 0;
+        std::uint64_t exact_rollback_count = 0;
+        std::map<std::string, std::uint64_t> first_failure_counts;
+        std::vector<TwoClassProposalDiagnostic> proposal_trace;
+        std::vector<TwoClassAcceptedCandidate> accepted_candidates;
+        double runtime_seconds = 0.0;
+    };
+
     /**
      * @brief Opt-in deterministic evaluator for one CYP and one MEP vector.
      *
@@ -56,6 +106,11 @@ namespace PNAB {
 
         TwoClassEvaluationResult evaluate(const std::vector<double> &cyp_angles,
                                           const std::vector<double> &mep_angles);
+
+        TwoClassMonteCarloResult runMonteCarlo(
+            const std::vector<double> &initial_cyp_angles,
+            const std::vector<double> &initial_mep_angles,
+            const std::string &output_prefix = "");
 
     private:
         struct ClassUnitState {
@@ -79,7 +134,12 @@ namespace PNAB {
         std::unique_ptr<ClassUnitState> makeClassUnit(const std::string &label, Base base);
         void validateSchemas(const ClassUnitState &cyp, const ClassUnitState &mep) const;
         std::vector<double> applyAngles(ClassUnitState &state, const std::vector<double> &angles) const;
+        std::vector<double> measuredAngles(const ClassUnitState &state) const;
         double closureDistance(const ClassUnitState &state);
+        std::string acceptanceFailureStage(double cyp_closure, double mep_closure,
+                                           const TwoClassEnergyData *energy) const;
+        void writeAcceptedCandidate(TwoClassAcceptedCandidate &candidate,
+                                    const std::string &output_prefix) const;
     };
 }
 

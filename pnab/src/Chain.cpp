@@ -189,6 +189,10 @@ TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double
         data.failure_stage = "whole_system_setup";
     }
 
+    data.molecule = combined_chain_;
+    data.molecule.SetChainsPerceived();
+    orderResidues(&data.molecule);
+
     return data;
 }
 

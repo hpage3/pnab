@@ -40,6 +40,7 @@ namespace PNAB {
         std::vector<std::array<double, 3>> strand_backbone_probe_coordinates;
         std::vector<unsigned> strand_atom_counts;
         unsigned combined_atom_count = 0;
+        OpenBabel::OBMol molecule;
     };
 
     /**

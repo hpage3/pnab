@@ -59,6 +59,8 @@ namespace PNAB {
             closures["CYP"] = result.cyp_closure_distance;
             closures["MEP"] = result.mep_closure_distance;
             output["closure_distances_angstrom"] = closures;
+            output["maximum_closure_objective_angstrom"] =
+                std::max(result.cyp_closure_distance, result.mep_closure_distance);
             py::dict endpoints;
             endpoints["CYP"] = result.cyp_closure_endpoints;
             endpoints["MEP"] = result.mep_closure_endpoints;
@@ -119,6 +121,102 @@ namespace PNAB {
             output["legacy_shared_coordinate_reference"] = legacy_output;
             return output;
         }
+
+        py::dict twoClassEnergyToPython(const TwoClassEnergyData &energy) {
+            py::dict output;
+            output["CYP_bond_kcal_per_mol"] = energy.cyp_bond_energy;
+            output["CYP_angle_kcal_per_mol"] = energy.cyp_angle_energy;
+            output["MEP_bond_kcal_per_mol"] = energy.mep_bond_energy;
+            output["MEP_angle_kcal_per_mol"] = energy.mep_angle_energy;
+            output["torsion_kcal_per_mol_per_nucleotide"] = energy.torsion_energy;
+            output["vdw_kcal_per_mol_per_nucleotide"] = energy.vdw_energy;
+            output["total_kcal_per_mol_per_nucleotide"] = energy.total_energy;
+            return output;
+        }
+
+        py::dict twoClassMonteCarloToPython(const TwoClassMonteCarloResult &result) {
+            py::dict output;
+            output["mode"] = "two_class_monte_carlo";
+            output["component_labels"] = std::vector<std::string>{
+                "CYP:1", "CYP:2", "CYP:3", "CYP:4",
+                "MEP:1", "MEP:2", "MEP:3", "MEP:4"};
+            output["initial_evaluation"] = twoClassResultToPython(result.initial_evaluation);
+            output["initial_accepted"] = result.initial_accepted;
+            output["initial_first_failure_stage"] = result.initial_first_failure_stage;
+            output["proposals"] = result.proposals;
+            py::dict proposal_counts;
+            proposal_counts["CYP"] = result.cyp_rotor_proposal_counts;
+            proposal_counts["MEP"] = result.mep_rotor_proposal_counts;
+            output["proposal_counts_by_class_and_rotor"] = proposal_counts;
+            py::dict rollbacks;
+            rollbacks["transitions"] = result.rollback_count;
+            rollbacks["CYP_coordinate_buffer"] = result.cyp_coordinate_rollback_count;
+            rollbacks["MEP_coordinate_buffer"] = result.mep_coordinate_rollback_count;
+            rollbacks["exact"] = result.exact_rollback_count;
+            output["rollback_counts"] = rollbacks;
+            output["first_failure_distribution"] = result.first_failure_counts;
+            output["runtime_seconds"] = result.runtime_seconds;
+
+            py::list trace;
+            for (const auto &item : result.proposal_trace) {
+                py::dict diagnostic;
+                diagnostic["proposal_index"] = item.proposal_index;
+                diagnostic["changed_components"] = item.changed_components;
+                py::dict requested;
+                requested["CYP"] = item.requested_cyp_angles;
+                requested["MEP"] = item.requested_mep_angles;
+                diagnostic["requested_angles_degrees"] = requested;
+                py::dict measured;
+                measured["CYP"] = item.measured_cyp_angles;
+                measured["MEP"] = item.measured_mep_angles;
+                diagnostic["measured_angles_degrees"] = measured;
+                py::dict closures;
+                closures["CYP"] = item.cyp_closure_distance;
+                closures["MEP"] = item.mep_closure_distance;
+                diagnostic["closure_distances_angstrom"] = closures;
+                diagnostic["maximum_closure_objective_angstrom"] =
+                    item.maximum_closure_distance;
+                diagnostic["previous_maximum_closure_objective_angstrom"] =
+                    item.previous_maximum_closure_distance;
+                diagnostic["transition_probability"] = item.transition_probability;
+                diagnostic["sampled_random"] = item.sampled_random;
+                diagnostic["transition_accepted"] = item.transition_accepted;
+                diagnostic["rollback"] = item.rollback;
+                diagnostic["rollback_exact"] = item.rollback_exact;
+                diagnostic["first_failure_stage"] = item.first_failure_stage;
+                trace.append(diagnostic);
+            }
+            output["proposal_trace"] = trace;
+
+            py::list accepted;
+            for (const auto &item : result.accepted_candidates) {
+                py::dict candidate;
+                candidate["proposal_index"] = item.proposal_index;
+                py::dict requested;
+                requested["CYP"] = item.requested_cyp_angles;
+                requested["MEP"] = item.requested_mep_angles;
+                candidate["requested_angles_degrees"] = requested;
+                std::vector<double> combined = item.requested_cyp_angles;
+                combined.insert(combined.end(), item.requested_mep_angles.begin(),
+                                item.requested_mep_angles.end());
+                candidate["eight_component_vector_degrees"] = combined;
+                py::dict measured;
+                measured["CYP"] = item.measured_cyp_angles;
+                measured["MEP"] = item.measured_mep_angles;
+                candidate["measured_angles_degrees"] = measured;
+                py::dict closures;
+                closures["CYP"] = item.cyp_closure_distance;
+                closures["MEP"] = item.mep_closure_distance;
+                candidate["closure_distances_angstrom"] = closures;
+                candidate["maximum_closure_objective_angstrom"] =
+                    item.maximum_closure_distance;
+                candidate["energies"] = twoClassEnergyToPython(item.energy);
+                candidate["pdb_path"] = item.pdb_path;
+                accepted.append(candidate);
+            }
+            output["accepted_candidates"] = accepted;
+            return output;
+        }
     }
     /**
      * @brief A wrapper function to run the search algorithm code from python
@@ -159,6 +257,23 @@ namespace PNAB {
         hp.computeHelicalParameters();
         TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
         return twoClassResultToPython(evaluator.evaluate(cyp_angles, mep_angles));
+    }
+
+    /** Run the explicit opt-in two-class Monte Carlo search. */
+    py::dict run_two_class_monte_carlo(PNAB::RuntimeParameters runtime_params,
+                                       PNAB::Backbone &py_backbone,
+                                       std::vector<PNAB::Base> py_bases,
+                                       PNAB::HelicalParameters hp,
+                                       std::vector<double> initial_cyp_angles,
+                                       std::vector<double> initial_mep_angles,
+                                       std::string output_prefix = "") {
+        Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
+                          py_backbone.linker, py_backbone.fixed_bonds);
+        Bases bases(py_bases);
+        hp.computeHelicalParameters();
+        TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
+        return twoClassMonteCarloToPython(evaluator.runMonteCarlo(
+            initial_cyp_angles, initial_mep_angles, output_prefix));
     }
 
     /**
@@ -249,5 +364,11 @@ namespace PNAB {
               py::arg("helical_params"), py::arg("cyp_angles"), py::arg("mep_angles"),
               py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
               "Deterministically evaluate independent CYP and MEP four-angle vectors in degrees.");
+        m.def("run_two_class_monte_carlo", &PNAB::run_two_class_monte_carlo,
+              py::arg("runtime_params"), py::arg("backbone"), py::arg("bases"),
+              py::arg("helical_params"), py::arg("initial_cyp_angles"),
+              py::arg("initial_mep_angles"), py::arg("output_prefix") = "",
+              py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
+              "Run the opt-in independent CYP/MEP eight-component Monte Carlo search.");
     }
 }
