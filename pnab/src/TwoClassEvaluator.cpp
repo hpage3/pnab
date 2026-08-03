@@ -21,6 +21,70 @@ using namespace PNAB;
 using namespace OpenBabel;
 
 namespace {
+using Vec3 = array<double, 3>;
+using Mat3 = array<array<double, 3>, 3>;
+
+Vec3 add(Vec3 a, Vec3 b) { return {{a[0]+b[0], a[1]+b[1], a[2]+b[2]}}; }
+Vec3 sub(Vec3 a, Vec3 b) { return {{a[0]-b[0], a[1]-b[1], a[2]-b[2]}}; }
+Vec3 scale(Vec3 a, double s) { return {{a[0]*s, a[1]*s, a[2]*s}}; }
+double dot(Vec3 a, Vec3 b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+Vec3 cross(Vec3 a, Vec3 b) { return {{a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]}}; }
+double norm(Vec3 a) { return sqrt(dot(a,a)); }
+bool normalize(Vec3 a, Vec3 &out) { double n=norm(a); if (!(n>1e-12) || !isfinite(n)) return false; out=scale(a,1.0/n); return true; }
+double clampDot(double value) { return max(-1.0, min(1.0, value)); }
+double angleDeg(Vec3 a, Vec3 b) { return acos(clampDot(dot(a,b))) / DEG_TO_RAD; }
+Vec3 asArray(const vector3 &v) { return {{v.GetX(), v.GetY(), v.GetZ()}}; }
+double pointAngle(Vec3 a, Vec3 b, Vec3 c) { Vec3 u,v; if(!normalize(sub(a,b),u)||!normalize(sub(c,b),v)) return numeric_limits<double>::quiet_NaN(); return angleDeg(u,v); }
+double torsionDeg(Vec3 p1, Vec3 p2, Vec3 p3, Vec3 p4) {
+    Vec3 b1=sub(p2,p1), b2=sub(p3,p2), b3=sub(p4,p3), n1,n2,b2u;
+    if(!normalize(cross(b1,b2),n1)||!normalize(cross(b2,b3),n2)||!normalize(b2,b2u)) return numeric_limits<double>::quiet_NaN();
+    return remainder(atan2(dot(cross(n1,n2),b2u),dot(n1,n2))/DEG_TO_RAD,360.0);
+}
+Mat3 multiply(Mat3 a, Mat3 b) { Mat3 o{}; for(int i=0;i<3;i++) for(int j=0;j<3;j++) for(int k=0;k<3;k++) o[i][j]+=a[i][k]*b[k][j]; return o; }
+Mat3 transpose(Mat3 a) { Mat3 o{}; for(int i=0;i<3;i++) for(int j=0;j<3;j++) o[i][j]=a[j][i]; return o; }
+double determinant(Mat3 m) { return m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]); }
+double orthonormalError(Mat3 m) { Mat3 q=multiply(m,transpose(m)); double e=0; for(int i=0;i<3;i++) for(int j=0;j<3;j++) e=max(e,abs(q[i][j]-(i==j?1.0:0.0))); return e; }
+bool makeFrame(Vec3 x_direction, Vec3 secondary, Mat3 &frame) {
+    Vec3 x,y,z;
+    if(!normalize(x_direction,x)) return false;
+    Vec3 projected=sub(secondary,scale(x,dot(secondary,x)));
+    if(!normalize(projected,y)||!normalize(cross(x,y),z)) return false;
+    frame={{x,y,z}}; return true;
+}
+void rotationRepresentations(Mat3 r, double &angle, Vec3 &axis, array<double,4> &q) {
+    double c=clampDot((r[0][0]+r[1][1]+r[2][2]-1.0)/2.0);
+    double rad=acos(c); angle=rad/DEG_TO_RAD;
+    double qw=sqrt(max(0.0,1.0+r[0][0]+r[1][1]+r[2][2]))/2.0;
+    double qx=sqrt(max(0.0,1.0+r[0][0]-r[1][1]-r[2][2]))/2.0;
+    double qy=sqrt(max(0.0,1.0-r[0][0]+r[1][1]-r[2][2]))/2.0;
+    double qz=sqrt(max(0.0,1.0-r[0][0]-r[1][1]+r[2][2]))/2.0;
+    qx=copysign(qx,r[2][1]-r[1][2]); qy=copysign(qy,r[0][2]-r[2][0]); qz=copysign(qz,r[1][0]-r[0][1]);
+    q={{qw,qx,qy,qz}};
+    Vec3 av{{qx,qy,qz}}; if(!normalize(av,axis)) axis={{1,0,0}};
+}
+
+void enrichEndpointFromSeams(EndpointOrientationGeometryData &geometry,
+                             const PeriodicSeamGeometryData &seams) {
+    for (const auto &seam : seams.seams) {
+        const string canonical_strand = seam.residue_class == "CYP" ? "A" : "B";
+        if (seam.source_repeat_index != 1 || seam.strand != canonical_strand)
+            continue;
+        auto &class_result = geometry.class_results[seam.residue_class];
+        class_result.periodic_omega_degrees = seam.omega_degrees;
+        class_result.periodic_omega_trans_deviation_degrees = seam.omega_trans_deviation_degrees;
+        for (auto &mapping : class_result.atom_mapping) {
+            if (mapping.role == "retained_CA_prime") { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.omega_atom_indices[0]; }
+            else if (mapping.role == "retained_C_prime") { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.omega_atom_indices[1]; }
+            else if (mapping.role == "retained_N_double_prime") { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.omega_atom_indices[2]; }
+            else if (mapping.role == "duplicate_CA") { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.omega_atom_indices[3]; }
+            else if (mapping.role == "duplicate_C") { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.phi_atom_indices[3]; }
+            else if (mapping.role == "retained_H_double_prime" && seam.endpoint_auxiliary_atom_indices[0]) { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.endpoint_auxiliary_atom_indices[0]; }
+            else if (mapping.role == "retained_O_prime" && seam.endpoint_auxiliary_atom_indices[1]) { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.endpoint_auxiliary_atom_indices[1]; }
+            else if (mapping.role == "duplicate_class_attachment_CB" && seam.endpoint_auxiliary_atom_indices[2]) { mapping.assembled_chain_index_available=true; mapping.assembled_chain_index=seam.endpoint_auxiliary_atom_indices[2]; }
+        }
+    }
+}
+
 string trimAtomName(const string &value) {
     size_t first = value.find_first_not_of(" \t\r\n");
     if (first == string::npos)
@@ -71,15 +135,23 @@ TwoClassEvaluator::makeClassUnit(const string &label, Base base) {
     unique_ptr<ClassUnitState> state(new ClassUnitState());
     state->label = label;
     state->atom_roles.push_back("");
+    state->template_serials.push_back(0);
+    state->template_sources.push_back("");
     OBMol base_source = base.getMolecule();
     for (unsigned index = 1; index <= base_source.NumAtoms(); ++index) {
-        if (index != base.linker[1])
+        if (index != base.linker[1]) {
             state->atom_roles.push_back(sourceAtomRole(base_source, index));
+            state->template_serials.push_back(index);
+            state->template_sources.push_back("class template PDB");
+        }
     }
     OBMol backbone_source = backbone_.getMolecule();
     for (unsigned index = 1; index <= backbone_source.NumAtoms(); ++index) {
-        if (index != backbone_.linker[1])
+        if (index != backbone_.linker[1]) {
             state->atom_roles.push_back(sourceAtomRole(backbone_source, index));
+            state->template_serials.push_back(index);
+            state->template_sources.push_back("backbone PDB");
+        }
     }
     state->base_unit = BaseUnit(base, backbone_, runtime_params_.glycosidic_bond_distance);
     state->molecule = state->base_unit.getMol();
@@ -192,10 +264,162 @@ double TwoClassEvaluator::closureDistance(const ClassUnitState &state) {
     return sqrt(head.distSq(tail));
 }
 
+EndpointClassGeometry TwoClassEvaluator::endpointOrientationGeometry(
+    const ClassUnitState &state, double positional_closure) {
+    EndpointClassGeometry out;
+    out.evaluated = true;
+    out.residue_class = state.label;
+    out.positional_closure_angstrom = positional_closure;
+
+    auto find_index = [&](const string &name) -> unsigned {
+        unsigned found = 0;
+        for (unsigned i = 1; i < state.atom_roles.size(); ++i) {
+            if (state.atom_roles[i] == name) {
+                if (found)
+                    return 0;
+                found = i;
+            }
+        }
+        return found;
+    };
+    auto add_mapping = [&](const string &role, const string &name,
+                           const string &repeat_role, const string &strand_role) {
+        EndpointAtomMapping item;
+        item.role = role; item.atom_name = name; item.repeat_role = repeat_role;
+        item.strand_role = strand_role;
+        unsigned index = find_index(name);
+        if (index) {
+            item.base_unit_index = index;
+            item.template_serial = state.template_serials[index];
+            item.confidence = "high";
+            item.evidence_source = state.template_sources[index] +
+                "; unique runtime atom name; BaseUnit covalent topology";
+        } else {
+            item.confidence = "unavailable";
+            item.evidence_source = "atom name missing or ambiguous in BaseUnit";
+        }
+        out.atom_mapping.push_back(item);
+    };
+    add_mapping("retained_N_double_prime", "N''", "repeat_i_retained", "canonical_class_strand");
+    add_mapping("retained_C_prime", "C'", "repeat_i_retained", "canonical_class_strand");
+    add_mapping("retained_H_double_prime", "H''", "repeat_i_retained", "canonical_class_strand");
+    add_mapping("retained_CA_prime", "CA'", "repeat_i_retained", "canonical_class_strand");
+    add_mapping("retained_O_prime", "O'", "repeat_i_retained", "canonical_class_strand");
+    add_mapping("duplicate_N", "N", "repeat_i_plus_1_pre_deletion", "canonical_class_strand");
+    add_mapping("duplicate_CA", "CA", "repeat_i_plus_1_pre_deletion", "canonical_class_strand");
+    add_mapping("duplicate_H1", "H1", "repeat_i_plus_1_pre_deletion", "canonical_class_strand");
+    add_mapping("duplicate_C", "C", "repeat_i_plus_1_pre_deletion", "canonical_class_strand");
+    add_mapping("duplicate_class_attachment_CB", "CB", "repeat_i_plus_1_pre_deletion", "class_template_attachment");
+
+    auto idx = [&](const string &name) { return find_index(name); };
+    unsigned n2=idx("N''"), cp=idx("C'"), h2=idx("H''"), cap=idx("CA'"), op=idx("O'");
+    unsigned n=idx("N"), ca=idx("CA"), h1=idx("H1"), c=idx("C"), cb=idx("CB");
+    auto bonded = [&](unsigned a, unsigned b) { return a && b && state.molecule.GetBond(a,b); };
+    auto point = [&](unsigned atom_index, bool duplicate) {
+        vector3 v=state.molecule.GetAtom(atom_index)->GetVector();
+        v *= helical_params_.getGlobalRotationMatrix(false,false);
+        v += helical_params_.getGlobalTranslationVec(false,false);
+        if (duplicate) {
+            v *= helical_params_.getStepRotationMatrix(1,false,false);
+            v += helical_params_.getStepTranslationVec(1,false,false);
+        }
+        return asArray(v);
+    };
+    bool core = bonded(cp,n2) && bonded(cap,cp) && bonded(n,ca) && bonded(ca,c);
+    if (!core) {
+        out.tangent.reason = "required named atoms are unavailable or fail covalent-bond validation";
+        out.nh_direction.reason = out.tangent.reason;
+        out.plane_normals.reason = out.tangent.reason;
+        out.endpoint_frames.reason = out.tangent.reason;
+        return out;
+    }
+    Vec3 Pcp=point(cp,false), Pn2=point(n2,false), Pcap=point(cap,false), Pop=point(op,false);
+    Vec3 Pn=point(n,true), Pca=point(ca,true), Pc=point(c,true);
+    bool hydrogens_ok=bonded(n2,h2)&&bonded(n,h1);
+    Vec3 Ph2=hydrogens_ok ? point(h2,false) : Vec3{{0,0,0}};
+    Vec3 Ph1=hydrogens_ok ? point(h1,true) : Vec3{{0,0,0}};
+    Vec3 retained_tangent, duplicate_tangent;
+    if (normalize(sub(Pn2,Pcp),retained_tangent) && normalize(sub(Pca,Pn),duplicate_tangent)) {
+        out.tangent.available=true;
+        // Canonical seam-approach vectors point from each adjacent heavy atom
+        // toward its seam nitrogen: C'->N'' and CA->N.  The chemically useful
+        // chain-progression reversal N->CA is reported separately.
+        Vec3 duplicate_approach=scale(duplicate_tangent,-1);
+        out.tangent.retained_vector=retained_tangent; out.tangent.duplicate_vector=duplicate_approach;
+        out.tangent.dot_product=dot(retained_tangent,duplicate_approach);
+        out.tangent.unsigned_angle_degrees=angleDeg(retained_tangent,duplicate_approach);
+        out.reversed_tangent_angle_degrees=angleDeg(retained_tangent,duplicate_tangent);
+    } else out.tangent.reason="zero-length tangent";
+
+    Vec3 retained_normal, duplicate_normal;
+    bool normals_ok=hydrogens_ok &&
+                    normalize(cross(sub(Pn2,Pcp),sub(Ph2,Pcp)),retained_normal) &&
+                    normalize(cross(sub(Pca,Pn),sub(Ph1,Pn)),duplicate_normal);
+    if (normals_ok) {
+        out.plane_normals.available=true;
+        out.plane_normals.retained_normal=retained_normal;
+        out.plane_normals.duplicate_normal=duplicate_normal;
+        out.plane_normals.dot_product=dot(retained_normal,duplicate_normal);
+        out.plane_normals.ordered_angle_degrees=angleDeg(retained_normal,duplicate_normal);
+        out.plane_normals.orientation_insensitive_angle_degrees=
+            acos(clampDot(abs(out.plane_normals.dot_product)))/DEG_TO_RAD;
+        Vec3 duplicate_approach=scale(duplicate_tangent,-1);
+        Vec3 projected=sub(duplicate_approach,scale(retained_normal,dot(duplicate_approach,retained_normal))), projected_u;
+        if(out.tangent.available && normalize(projected,projected_u)) {
+            out.tangent.signed_projected_angle_available=true;
+            out.tangent.signed_projected_angle_degrees=atan2(dot(retained_normal,cross(retained_tangent,projected_u)),dot(retained_tangent,projected_u))/DEG_TO_RAD;
+        }
+    } else { out.plane_normals.degenerate=true; out.plane_normals.reason="collinear or coincident plane atoms"; }
+
+    Vec3 retained_nh, duplicate_nh;
+    if(hydrogens_ok && normalize(sub(Ph2,Pn2),retained_nh) && normalize(sub(Ph1,Pn),duplicate_nh)) {
+        out.nh_direction.available=true;
+        out.nh_direction.retained_vector=retained_nh; out.nh_direction.duplicate_vector=duplicate_nh;
+        out.nh_direction.dot_product=dot(retained_nh,duplicate_nh);
+        out.nh_direction.unsigned_angle_degrees=angleDeg(retained_nh,duplicate_nh);
+    } else out.nh_direction.reason="H'' or H1 unavailable, ambiguous, unbonded, or degenerate";
+
+    Mat3 retained_frame{}, duplicate_frame{};
+    Vec3 retained_secondary = out.nh_direction.available ? retained_nh : sub(Pcap,Pn2);
+    Vec3 duplicate_secondary = out.nh_direction.available ? duplicate_nh : sub(Pc,Pn);
+    if(out.tangent.available && makeFrame(retained_tangent,retained_secondary,retained_frame) &&
+       makeFrame(duplicate_tangent,duplicate_secondary,duplicate_frame)) {
+        out.endpoint_frames.available=true;
+        out.endpoint_frames.construction=out.nh_direction.available ? "hydrogen_based" : "heavy_atom_fallback";
+        out.endpoint_frames.retained_frame=retained_frame; out.endpoint_frames.duplicate_frame=duplicate_frame;
+        out.endpoint_frames.relative_rotation=multiply(duplicate_frame,transpose(retained_frame));
+        out.endpoint_frames.retained_orthonormality_error=orthonormalError(retained_frame);
+        out.endpoint_frames.duplicate_orthonormality_error=orthonormalError(duplicate_frame);
+        out.endpoint_frames.relative_rotation_determinant=determinant(out.endpoint_frames.relative_rotation);
+        rotationRepresentations(out.endpoint_frames.relative_rotation,out.endpoint_frames.rotation_angle_degrees,
+                                out.endpoint_frames.axis,out.endpoint_frames.quaternion_wxyz);
+    } else { out.endpoint_frames.degenerate=true; out.endpoint_frames.reason="primary or projected secondary frame direction is degenerate"; }
+
+    out.periodic_omega_degrees=torsionDeg(Pcap,Pcp,Pn2,Pca);
+    out.periodic_omega_trans_deviation_degrees=min(abs(out.periodic_omega_degrees-180.0),abs(out.periodic_omega_degrees+180.0));
+    out.seam_n_ca_bond_length_angstrom=norm(sub(Pn2,Pca));
+    out.c_n_ca_angle_degrees=pointAngle(Pcp,Pn2,Pca);
+    out.n_ca_c_angle_degrees=pointAngle(Pn2,Pca,Pc);
+
+    double max_rigid=0.0, max_repeat=0.0;
+    auto rotated=[&](Vec3 v,double degrees){ double a=degrees*DEG_TO_RAD; return Vec3{{cos(a)*v[0]-sin(a)*v[1],sin(a)*v[0]+cos(a)*v[1],v[2]}}; };
+    Vec3 duplicate_approach=scale(duplicate_tangent,-1);
+    for(int k=1;k<6;k++) max_rigid=max(max_rigid,abs(angleDeg(rotated(retained_tangent,60*k),rotated(duplicate_approach,60*k))-out.tangent.unsigned_angle_degrees));
+    auto step=helical_params_.getStepRotationMatrix(1,false,false);
+    vector3 rt(retained_tangent[0],retained_tangent[1],retained_tangent[2]), dt(duplicate_approach[0],duplicate_approach[1],duplicate_approach[2]);
+    for(int k=1;k<15;k++){ rt*=step; dt*=step; max_repeat=max(max_repeat,abs(angleDeg(asArray(rt),asArray(dt))-out.tangent.unsigned_angle_degrees)); }
+    out.maximum_rigid_rotation_scalar_variation=max_rigid;
+    out.maximum_repeated_seam_scalar_variation=max_repeat;
+    (void)Pop; (void)cb;
+    return out;
+}
+
 TwoClassEvaluationResult TwoClassEvaluator::evaluate(const vector<double> &cyp_angles,
                                                      const vector<double> &mep_angles,
                                                      bool include_all_seam_geometry,
-                                                     bool include_seam_geometry_if_closure_passes) {
+                                                     bool include_seam_geometry_if_closure_passes,
+                                                     bool include_endpoint_orientation_geometry,
+                                                     bool include_endpoint_orientation_if_closure_passes) {
     auto cyp = makeClassUnit("CYP", cyp_base_);
     auto mep = makeClassUnit("MEP", mep_base_);
     validateSchemas(*cyp, *mep);
@@ -207,6 +431,17 @@ TwoClassEvaluationResult TwoClassEvaluator::evaluate(const vector<double> &cyp_a
     result.measured_mep_angles = applyAngles(*mep, mep_angles);
     result.cyp_closure_distance = closureDistance(*cyp);
     result.mep_closure_distance = closureDistance(*mep);
+    bool evaluate_endpoint_orientation = include_endpoint_orientation_geometry ||
+        (include_endpoint_orientation_if_closure_passes &&
+         result.cyp_closure_distance <= runtime_params_.max_distance &&
+         result.mep_closure_distance <= runtime_params_.max_distance);
+    if (evaluate_endpoint_orientation) {
+        result.endpoint_orientation_geometry.evaluated = true;
+        result.endpoint_orientation_geometry.class_results["CYP"] =
+            endpointOrientationGeometry(*cyp, result.cyp_closure_distance);
+        result.endpoint_orientation_geometry.class_results["MEP"] =
+            endpointOrientationGeometry(*mep, result.mep_closure_distance);
+    }
     result.cyp_rotor_schema = cyp->schema;
     result.mep_rotor_schema = mep->schema;
     result.rotor_schemas_correspond = true;
@@ -220,7 +455,7 @@ TwoClassEvaluationResult TwoClassEvaluator::evaluate(const vector<double> &cyp_a
     auto backbone_range = cyp->base_unit.getBackboneIndexRange();
     array<unsigned, 2> chain_range{{static_cast<unsigned>(backbone_range[0]),
                                     static_cast<unsigned>(backbone_range[1])}};
-    bool evaluate_seam_geometry = include_all_seam_geometry ||
+    bool evaluate_seam_geometry = include_all_seam_geometry || evaluate_endpoint_orientation ||
         (include_seam_geometry_if_closure_passes &&
          result.cyp_closure_distance <= runtime_params_.max_distance &&
          result.mep_closure_distance <= runtime_params_.max_distance);
@@ -231,6 +466,10 @@ TwoClassEvaluationResult TwoClassEvaluator::evaluate(const vector<double> &cyp_a
     result.two_class_energy = two_class_chain.generateTwoClassConformerData(
         cyp->molecule.GetCoordinates(), mep->molecule.GetCoordinates(), helical_params_,
         nullptr, evaluate_seam_geometry);
+    if (evaluate_endpoint_orientation) {
+        enrichEndpointFromSeams(result.endpoint_orientation_geometry,
+                                result.two_class_energy.periodic_seam_geometry);
+    }
 
     // Exercise the unmodified legacy single-buffer path deterministically for
     // regression comparison. It intentionally sends the CYP coordinate buffer
@@ -312,6 +551,7 @@ void TwoClassEvaluator::captureLedgerCandidate(
     const vector<double> &requested_cyp, const vector<double> &requested_mep,
     const vector<double> &measured_cyp, const vector<double> &measured_mep,
     double cyp_closure, double mep_closure, const TwoClassEnergyData &energy,
+    const EndpointOrientationGeometryData *endpoint_orientation,
     const string &failure_stage) const {
     if (!result.ledger_capture_enabled)
         return;
@@ -344,6 +584,8 @@ void TwoClassEvaluator::captureLedgerCandidate(
     candidate.energy.vdw_available = energy.vdw_available;
     candidate.energy.total_available = energy.total_available;
     candidate.periodic_seam_geometry = energy.periodic_seam_geometry;
+    if (endpoint_orientation)
+        candidate.endpoint_orientation_geometry = *endpoint_orientation;
     candidate.first_failure_stage = failure_stage;
     candidate.accepted = failure_stage == "none";
     result.ledger_candidates.push_back(candidate);
@@ -355,7 +597,9 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
     const string &output_prefix,
     bool capture_ledger,
     bool include_all_seam_geometry,
-    bool capture_ledger_seam_geometry) {
+    bool capture_ledger_seam_geometry,
+    bool include_endpoint_orientation_geometry,
+    bool capture_ledger_endpoint_orientation_geometry) {
     if (runtime_params_.energy_filter.size() != 5)
         throw runtime_error("Two-class Monte Carlo requires exactly five energy thresholds");
     if (!(runtime_params_.monte_carlo_temperature > 0.0))
@@ -367,7 +611,9 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
     result.initial_evaluation = evaluate(
         initial_cyp_angles, initial_mep_angles,
         include_all_seam_geometry,
-        capture_ledger && capture_ledger_seam_geometry);
+        capture_ledger && capture_ledger_seam_geometry,
+        include_endpoint_orientation_geometry,
+        capture_ledger && capture_ledger_endpoint_orientation_geometry);
     result.initial_first_failure_stage = acceptanceFailureStage(
         result.initial_evaluation.cyp_closure_distance,
         result.initial_evaluation.mep_closure_distance,
@@ -382,6 +628,8 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
             result.initial_evaluation.cyp_closure_distance,
             result.initial_evaluation.mep_closure_distance,
             result.initial_evaluation.two_class_energy,
+            result.initial_evaluation.endpoint_orientation_geometry.evaluated ?
+                &result.initial_evaluation.endpoint_orientation_geometry : nullptr,
             result.initial_first_failure_stage);
     }
     if (runtime_params_.num_steps == 0) {
@@ -406,7 +654,9 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
                 runtime_params_.strand_orientation,
                 runtime_params_.glycosidic_bond_distance,
                 include_all_seam_geometry ||
-                    (capture_ledger && capture_ledger_seam_geometry));
+                    (capture_ledger && capture_ledger_seam_geometry) ||
+                    include_endpoint_orientation_geometry ||
+                    (capture_ledger && capture_ledger_endpoint_orientation_geometry));
 
     double current_cyp_closure = closureDistance(*cyp);
     double current_mep_closure = closureDistance(*mep);
@@ -518,10 +768,24 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
                 if ((failure_stage == "none" && include_all_seam_geometry) ||
                     (capture_ledger && capture_ledger_seam_geometry))
                     energy.periodic_seam_geometry = chain.evaluatePeriodicSeamGeometry();
+                EndpointOrientationGeometryData endpoint_orientation;
+                if ((failure_stage == "none" && include_endpoint_orientation_geometry) ||
+                    (capture_ledger && capture_ledger_endpoint_orientation_geometry)) {
+                    endpoint_orientation.evaluated = true;
+                    endpoint_orientation.class_results["CYP"] =
+                        endpointOrientationGeometry(*cyp, current_cyp_closure);
+                    endpoint_orientation.class_results["MEP"] =
+                        endpointOrientationGeometry(*mep, current_mep_closure);
+                    PeriodicSeamGeometryData endpoint_seams = energy.periodic_seam_geometry.evaluated ?
+                        energy.periodic_seam_geometry : chain.evaluatePeriodicSeamGeometry();
+                    enrichEndpointFromSeams(endpoint_orientation, endpoint_seams);
+                }
                 captureLedgerCandidate(
                     result, result.proposals, false, current_cyp, current_mep,
                     measured_cyp, measured_mep, current_cyp_closure,
-                    current_mep_closure, energy, failure_stage);
+                    current_mep_closure, energy,
+                    endpoint_orientation.evaluated ? &endpoint_orientation : nullptr,
+                    failure_stage);
                 if (failure_stage == "none") {
                     TwoClassAcceptedCandidate candidate;
                     candidate.proposal_index = result.proposals;
@@ -533,6 +797,7 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
                     candidate.mep_closure_distance = current_mep_closure;
                     candidate.maximum_closure_distance = best_distance;
                     candidate.energy = energy;
+                    candidate.endpoint_orientation_geometry = endpoint_orientation;
                     writeAcceptedCandidate(candidate, output_prefix);
                     result.accepted_candidates.push_back(candidate);
                 }

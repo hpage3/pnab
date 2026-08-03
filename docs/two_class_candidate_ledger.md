@@ -43,6 +43,22 @@ the complete `periodic_seam_geometry_v1` block. Old records without the field
 remain valid. With capture disabled, the ledger bytes and fields are unchanged.
 Geometry is never evaluated for closure-failing proposals.
 
+`LedgerOptions(capture_endpoint_orientation_geometry=True)` independently
+captures `endpoint_orientation_geometry_v1` for ledger-eligible records. The
+optional ledger field has the same `{evaluated, value}` envelope, and old
+records remain valid. Disabled serialization is byte/field compatible. The
+binding also separates initial/newly-accepted capture
+(`include_endpoint_orientation_geometry`) from ledger-selected capture
+(`capture_ledger_endpoint_orientation_geometry`); neither path evaluates the
+diagnostic for closure-failing proposals.
+
+The endpoint block is observational. It measures the current BaseUnit rotor
+coordinates after global placement, with one helical step additionally applied
+to the duplicate endpoint, before deletion or merging. It reports class-level
+position, tangent, N-H, plane-normal and frame observations plus separately
+labeled post-assembly omega/bond/angle context. It defines no threshold,
+weighted score, transition objective, or acceptance rule.
+
 The deterministic binding exposes the same observation as
 `evaluate_two_class(..., include_all_seam_geometry=True)`. Its default is
 false, so the prior return shape contains no seam array. The Monte Carlo

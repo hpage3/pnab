@@ -137,6 +137,109 @@ namespace PNAB {
             return output;
         }
 
+        py::object finiteOrNone(double value) {
+            return std::isfinite(value) ? py::cast(value) : py::none();
+        }
+
+        py::dict vectorMetricToPython(const EndpointVectorMetric &metric) {
+            py::dict out; out["available"] = metric.available; out["reason"] = metric.reason;
+            if (!metric.available) {
+                out["retained_vector"] = py::none(); out["duplicate_side_vector"] = py::none();
+                out["dot_product"] = py::none(); out["unsigned_angle_degrees"] = py::none();
+                out["signed_projected_angle_degrees"] = py::none(); return out;
+            }
+            out["retained_vector"] = metric.retained_vector;
+            out["duplicate_side_vector"] = metric.duplicate_vector;
+            out["dot_product"] = metric.dot_product;
+            out["unsigned_angle_degrees"] = metric.unsigned_angle_degrees;
+            out["signed_projected_angle_degrees"] = metric.signed_projected_angle_available ?
+                py::cast(metric.signed_projected_angle_degrees) : py::none();
+            return out;
+        }
+
+        py::dict endpointOrientationToPython(const EndpointOrientationGeometryData &geometry) {
+            py::dict output;
+            output["schema_version"] = "endpoint_orientation_geometry_v1";
+            output["evaluated"] = geometry.evaluated;
+            py::dict coordinate_state;
+            coordinate_state["label"] = "pre_assembly_endpoint_geometry";
+            coordinate_state["definition"] = "current BaseUnit rotor coordinates; global placement applied to both sides; one helical step additionally applied to the duplicate repeat; measured before deletion, merging, minimization, or relaxation";
+            coordinate_state["distinct_from_post_assembly_seam_geometry"] = true;
+            output["coordinate_state"] = coordinate_state;
+            py::dict classes;
+            double max_tangent=-1, max_nh=-1, max_plane=-1, max_frame=-1;
+            for (const auto &entry : geometry.class_results) {
+                const auto &value=entry.second; py::dict cls; py::list mappings;
+                for (const auto &atom : value.atom_mapping) {
+                    py::dict m; m["class"]=value.residue_class; m["atom_role"]=atom.role;
+                    m["atom_name"]=atom.atom_name; m["template_serial"]=atom.template_serial ? py::cast(atom.template_serial) : py::none();
+                    m["base_unit_runtime_index"]=atom.base_unit_index ? py::cast(atom.base_unit_index) : py::none();
+                    m["assembled_chain_runtime_index"]=atom.assembled_chain_index_available ? py::cast(atom.assembled_chain_index) : py::none();
+                    m["repeat_role"]=atom.repeat_role; m["strand_role"]=atom.strand_role;
+                    m["confidence_level"]=atom.confidence; m["evidence_source"]=atom.evidence_source; mappings.append(m);
+                }
+                cls["atom_mapping"]=mappings;
+                py::dict position; position["available"]=std::isfinite(value.positional_closure_angstrom);
+                position["distance_angstrom"]=finiteOrNone(value.positional_closure_angstrom); cls["positional_closure"]=position;
+                py::dict tangent=vectorMetricToPython(value.tangent);
+                tangent["canonical_convention"]="seam-approach axes C_prime_to_N_double_prime and duplicate_CA_to_N; fixed by atoms pointing toward the seam, not selected to minimize angle";
+                tangent["chain_progression_reversed_duplicate_vector_angle_degrees"]=finiteOrNone(value.reversed_tangent_angle_degrees);
+                if (value.tangent.available) {
+                    std::array<double,3> progression{{-value.tangent.duplicate_vector[0],-value.tangent.duplicate_vector[1],-value.tangent.duplicate_vector[2]}};
+                    tangent["chain_progression_duplicate_N_to_CA_vector"] = progression;
+                    tangent["chain_progression_dot_product"] = -value.tangent.dot_product;
+                } else {
+                    tangent["chain_progression_duplicate_N_to_CA_vector"] = py::none();
+                    tangent["chain_progression_dot_product"] = py::none();
+                }
+                cls["tangent"]=tangent;
+                py::dict nh=vectorMetricToPython(value.nh_direction);
+                nh["retained_hydrogen_deleted_during_seam_assembly"]=value.retained_hydrogen_deleted_during_assembly;
+                nh["duplicate_hydrogen_deleted_during_seam_assembly"]=value.duplicate_hydrogen_deleted_during_assembly;
+                nh["interpretation"]="direction mismatch; not a hydrogen-bond angle"; cls["nh_direction"]=nh;
+                py::dict plane; plane["available"]=value.plane_normals.available; plane["degenerate"]=value.plane_normals.degenerate; plane["reason"]=value.plane_normals.reason;
+                plane["atom_order_retained"]="C_prime,N_double_prime,H_double_prime"; plane["atom_order_duplicate"]="N,CA,H1";
+                plane["construction"]="hydrogen-defined local endpoint planes; unavailable rather than silently replaced when either named hydrogen is absent";
+                plane["retained_normal"]=value.plane_normals.available ? py::cast(value.plane_normals.retained_normal) : py::none();
+                plane["duplicate_side_normal"]=value.plane_normals.available ? py::cast(value.plane_normals.duplicate_normal) : py::none();
+                plane["dot_product"]=finiteOrNone(value.plane_normals.dot_product);
+                plane["ordered_normal_angle_degrees"]=finiteOrNone(value.plane_normals.ordered_angle_degrees);
+                plane["orientation_insensitive_angle_degrees"]=finiteOrNone(value.plane_normals.orientation_insensitive_angle_degrees); cls["plane_normals"]=plane;
+                py::dict frames; frames["available"]=value.endpoint_frames.available; frames["degenerate"]=value.endpoint_frames.degenerate; frames["reason"]=value.endpoint_frames.reason;
+                frames["construction"]=value.endpoint_frames.construction; frames["matrix_layout"]="rows are x,y,z unit axes in global Cartesian coordinates";
+                frames["retained_frame"]=value.endpoint_frames.available ? py::cast(value.endpoint_frames.retained_frame) : py::none();
+                frames["duplicate_side_frame"]=value.endpoint_frames.available ? py::cast(value.endpoint_frames.duplicate_frame) : py::none();
+                frames["relative_rotation_matrix"]=value.endpoint_frames.available ? py::cast(value.endpoint_frames.relative_rotation) : py::none();
+                frames["rotation_angle_degrees"]=finiteOrNone(value.endpoint_frames.rotation_angle_degrees);
+                py::dict axis; axis["axis"]=value.endpoint_frames.available ? py::cast(value.endpoint_frames.axis) : py::none(); axis["angle_degrees"]=finiteOrNone(value.endpoint_frames.rotation_angle_degrees); frames["axis_angle"]=axis;
+                frames["quaternion_wxyz"]=value.endpoint_frames.available ? py::cast(value.endpoint_frames.quaternion_wxyz) : py::none();
+                frames["retained_orthonormality_max_error"]=finiteOrNone(value.endpoint_frames.retained_orthonormality_error);
+                frames["duplicate_orthonormality_max_error"]=finiteOrNone(value.endpoint_frames.duplicate_orthonormality_error);
+                frames["relative_rotation_determinant"]=finiteOrNone(value.endpoint_frames.relative_rotation_determinant); cls["endpoint_frames"]=frames;
+                py::dict post; post["label"]="post_assembly_context"; post["not_endpoint_orientation_metric"]=true;
+                post["periodic_omega_degrees"]=finiteOrNone(value.periodic_omega_degrees);
+                post["periodic_omega_trans_deviation_degrees"]=finiteOrNone(value.periodic_omega_trans_deviation_degrees);
+                post["seam_N_double_prime_CA_bond_length_angstrom"]=finiteOrNone(value.seam_n_ca_bond_length_angstrom);
+                post["C_prime_N_double_prime_CA_angle_degrees"]=finiteOrNone(value.c_n_ca_angle_degrees);
+                post["N_double_prime_CA_C_angle_degrees"]=finiteOrNone(value.n_ca_c_angle_degrees);
+                post["seam_nitrogen_pyramidalization"]=py::none(); post["seam_nitrogen_pyramidalization_reason"]="not exposed by the existing implementation"; cls["post_assembly_context"]=post;
+                py::dict inv; inv["maximum_rigid_60_degree_rotation_scalar_variation_degrees"]=finiteOrNone(value.maximum_rigid_rotation_scalar_variation);
+                inv["maximum_repeated_seam_scalar_variation_degrees"]=finiteOrNone(value.maximum_repeated_seam_scalar_variation); cls["invariance_checks"]=inv;
+                classes[py::str(entry.first)]=cls;
+                if(value.tangent.available) max_tangent=std::max(max_tangent,value.tangent.unsigned_angle_degrees);
+                if(value.nh_direction.available) max_nh=std::max(max_nh,value.nh_direction.unsigned_angle_degrees);
+                if(value.plane_normals.available) max_plane=std::max(max_plane,value.plane_normals.orientation_insensitive_angle_degrees);
+                if(value.endpoint_frames.available) max_frame=std::max(max_frame,value.endpoint_frames.rotation_angle_degrees);
+            }
+            output["class_results"]=classes; py::dict summaries;
+            summaries["maximum_tangent_mismatch_degrees"]=max_tangent>=0 ? py::cast(max_tangent) : py::none();
+            summaries["maximum_nh_mismatch_degrees"]=max_nh>=0 ? py::cast(max_nh) : py::none();
+            summaries["maximum_plane_normal_mismatch_degrees"]=max_plane>=0 ? py::cast(max_plane) : py::none();
+            summaries["maximum_frame_rotation_degrees"]=max_frame>=0 ? py::cast(max_frame) : py::none();
+            summaries["class_comparison"]="CYP and MEP are reported independently; no weighted score or threshold";
+            output["summaries"]=summaries; return output;
+        }
+
         std::string rejectionStageName(RejectionStage stage) {
             switch (stage) {
                 case RejectionStage::distance_transition: return "distance_transition";
@@ -218,6 +321,8 @@ namespace PNAB {
             if (energy.periodic_seam_geometry.evaluated)
                 output["periodic_seam_geometry"] =
                     periodicSeamGeometryToPython(energy.periodic_seam_geometry);
+            if (result.endpoint_orientation_geometry.evaluated)
+                output["endpoint_orientation_geometry"] = endpointOrientationToPython(result.endpoint_orientation_geometry);
 
             const auto &legacy = result.legacy_shared_coordinate_reference;
             py::dict legacy_output;
@@ -278,6 +383,10 @@ namespace PNAB {
                 candidate["periodic_seam_geometry_evaluated"] = true;
                 candidate["periodic_seam_geometry"] =
                     periodicSeamGeometryToPython(item.periodic_seam_geometry);
+            }
+            if (item.endpoint_orientation_geometry.evaluated) {
+                candidate["endpoint_orientation_geometry_evaluated"] = true;
+                candidate["endpoint_orientation_geometry"] = endpointOrientationToPython(item.endpoint_orientation_geometry);
             }
             return candidate;
         }
@@ -362,6 +471,8 @@ namespace PNAB {
                 if (item.energy.periodic_seam_geometry.evaluated)
                     candidate["periodic_seam_geometry"] =
                         periodicSeamGeometryToPython(item.energy.periodic_seam_geometry);
+                if (item.endpoint_orientation_geometry.evaluated)
+                    candidate["endpoint_orientation_geometry"] = endpointOrientationToPython(item.endpoint_orientation_geometry);
                 candidate["pdb_path"] = item.pdb_path;
                 accepted.append(candidate);
             }
@@ -408,14 +519,16 @@ namespace PNAB {
                                 PNAB::HelicalParameters hp,
                                 std::vector<double> cyp_angles,
                                 std::vector<double> mep_angles,
-                                bool include_all_seam_geometry = false) {
+                                bool include_all_seam_geometry = false,
+                                bool include_endpoint_orientation_geometry = false) {
         Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
                           py_backbone.linker, py_backbone.fixed_bonds);
         Bases bases(py_bases);
         hp.computeHelicalParameters();
         TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
         return twoClassResultToPython(evaluator.evaluate(
-            cyp_angles, mep_angles, include_all_seam_geometry));
+            cyp_angles, mep_angles, include_all_seam_geometry, false,
+            include_endpoint_orientation_geometry));
     }
 
     /** Run the explicit opt-in two-class Monte Carlo search. */
@@ -428,7 +541,9 @@ namespace PNAB {
                                        std::string output_prefix = "",
                                        bool capture_ledger = false,
                                        bool include_all_seam_geometry = false,
-                                       bool capture_ledger_seam_geometry = false) {
+                                       bool capture_ledger_seam_geometry = false,
+                                       bool include_endpoint_orientation_geometry = false,
+                                       bool capture_ledger_endpoint_orientation_geometry = false) {
         Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
                           py_backbone.linker, py_backbone.fixed_bonds);
         Bases bases(py_bases);
@@ -436,7 +551,9 @@ namespace PNAB {
         TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
         return twoClassMonteCarloToPython(evaluator.runMonteCarlo(
             initial_cyp_angles, initial_mep_angles, output_prefix, capture_ledger,
-            include_all_seam_geometry, capture_ledger_seam_geometry));
+            include_all_seam_geometry, capture_ledger_seam_geometry,
+            include_endpoint_orientation_geometry,
+            capture_ledger_endpoint_orientation_geometry));
     }
 
     /**
@@ -526,6 +643,7 @@ namespace PNAB {
               py::arg("runtime_params"), py::arg("backbone"), py::arg("bases"),
               py::arg("helical_params"), py::arg("cyp_angles"), py::arg("mep_angles"),
               py::arg("include_all_seam_geometry") = false,
+              py::arg("include_endpoint_orientation_geometry") = false,
               py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
               "Deterministically evaluate independent CYP and MEP four-angle vectors in degrees.");
         m.def("run_two_class_monte_carlo", &PNAB::run_two_class_monte_carlo,
@@ -535,6 +653,8 @@ namespace PNAB {
               py::arg("capture_ledger") = false,
               py::arg("include_all_seam_geometry") = false,
               py::arg("capture_ledger_seam_geometry") = false,
+              py::arg("include_endpoint_orientation_geometry") = false,
+              py::arg("capture_ledger_endpoint_orientation_geometry") = false,
               py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
               "Run the opt-in independent CYP/MEP eight-component Monte Carlo search.");
     }

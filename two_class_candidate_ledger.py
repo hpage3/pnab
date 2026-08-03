@@ -80,6 +80,7 @@ class LedgerOptions:
     run_id: Optional[str] = None
     source_platform: Optional[str] = None
     capture_periodic_seam_geometry: bool = False
+    capture_endpoint_orientation_geometry: bool = False
 
 
 def _canonical_json(value: Any) -> str:
@@ -351,6 +352,12 @@ def _build_record(
             "evaluated": bool(raw["periodic_seam_geometry_evaluated"]),
             "value": geometry,
         }
+    if "endpoint_orientation_geometry_evaluated" in raw:
+        geometry = copy.deepcopy(raw.get("endpoint_orientation_geometry"))
+        record["endpoint_orientation_geometry"] = {
+            "evaluated": bool(raw["endpoint_orientation_geometry_evaluated"]),
+            "value": geometry,
+        }
     return record
 
 
@@ -393,6 +400,7 @@ def run_two_class_monte_carlo(
         runtime, backbone, bases, helical, list(initial_cyp_angles),
         list(initial_mep_angles), output_prefix, True, False,
         options.capture_periodic_seam_geometry,
+        False, options.capture_endpoint_orientation_geometry,
     )
     metadata = collect_run_metadata(bind.__file__, options.source_platform)
     captured = result.get("ledger_candidates", [])
@@ -445,6 +453,12 @@ def validate_record(record: Mapping[str, Any], source: str = "ledger") -> None:
             raise LedgerError(f"Optional periodic_seam_geometry lacks evaluated/value in {source}")
         if not geometry["evaluated"] and geometry["value"] is not None:
             raise LedgerError(f"Unevaluated periodic_seam_geometry must use null value in {source}")
+    orientation = record.get("endpoint_orientation_geometry")
+    if orientation is not None:
+        if "evaluated" not in orientation or "value" not in orientation:
+            raise LedgerError(f"Optional endpoint_orientation_geometry lacks evaluated/value in {source}")
+        if not orientation["evaluated"] and orientation["value"] is not None:
+            raise LedgerError(f"Unevaluated endpoint_orientation_geometry must use null value in {source}")
 
 
 def load_ledgers(paths: Iterable[os.PathLike]) -> List[Dict[str, Any]]:

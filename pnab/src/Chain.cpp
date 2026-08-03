@@ -685,6 +685,19 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
         }
         if (!ca_prime || !c_prime || !n_double_prime || !next_ca || !next_c)
             throw runtime_error("Cannot map periodic peptide omega/phi quartet from assembled seam topology");
+        OBAtom *h_double_prime = nullptr, *o_prime = nullptr, *next_cb = nullptr;
+        FOR_NBORS_OF_ATOM(neighbor, n_double_prime) {
+            if (neighbor->GetAtomicNum() == 1) { h_double_prime = &*neighbor; break; }
+        }
+        FOR_NBORS_OF_ATOM(neighbor, c_prime) {
+            if (neighbor->GetAtomicNum() == 8) { o_prime = &*neighbor; break; }
+        }
+        FOR_NBORS_OF_ATOM(neighbor, next_ca) {
+            if (neighbor->GetIdx() != n_double_prime->GetIdx() &&
+                neighbor->GetIdx() != next_c->GetIdx() && neighbor->GetAtomicNum() == 6) {
+                next_cb = &*neighbor; break;
+            }
+        }
         PeriodicSeamGeometry seam;
         seam.residue_class = chain_index % 2 == 0 ? "CYP" : "MEP";
         seam.strand = string(1, static_cast<char>('A' + chain_index));
@@ -697,6 +710,10 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
         seam.phi_atom_indices = {{c_prime->GetIdx() + offset, n_double_prime->GetIdx() + offset,
                                    next_ca->GetIdx() + offset, next_c->GetIdx() + offset}};
         seam.phi_atom_names = {{"C'", "N''", "CA", "C"}};
+        seam.endpoint_auxiliary_atom_indices = {{
+            h_double_prime ? h_double_prime->GetIdx() + offset : 0,
+            o_prime ? o_prime->GetIdx() + offset : 0,
+            next_cb ? next_cb->GetIdx() + offset : 0}};
         periodic_seam_topology_.push_back(seam);
     }
     }

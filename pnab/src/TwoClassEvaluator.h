@@ -16,6 +16,83 @@
 
 namespace PNAB {
 
+    struct EndpointAtomMapping {
+        std::string role;
+        std::string atom_name;
+        unsigned template_serial = 0;
+        unsigned base_unit_index = 0;
+        unsigned assembled_chain_index = 0;
+        bool assembled_chain_index_available = false;
+        std::string repeat_role;
+        std::string strand_role;
+        std::string confidence;
+        std::string evidence_source;
+    };
+
+    struct EndpointVectorMetric {
+        bool available = false;
+        std::string reason;
+        std::array<double, 3> retained_vector{{0, 0, 0}};
+        std::array<double, 3> duplicate_vector{{0, 0, 0}};
+        double dot_product = std::numeric_limits<double>::quiet_NaN();
+        double unsigned_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        bool signed_projected_angle_available = false;
+        double signed_projected_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+    };
+
+    struct EndpointPlaneMetric {
+        bool available = false;
+        bool degenerate = false;
+        std::string reason;
+        std::array<double, 3> retained_normal{{0, 0, 0}};
+        std::array<double, 3> duplicate_normal{{0, 0, 0}};
+        double dot_product = std::numeric_limits<double>::quiet_NaN();
+        double ordered_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        double orientation_insensitive_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+    };
+
+    struct EndpointFrameMetric {
+        bool available = false;
+        bool degenerate = false;
+        std::string reason;
+        std::string construction;
+        std::array<std::array<double, 3>, 3> retained_frame{};
+        std::array<std::array<double, 3>, 3> duplicate_frame{};
+        std::array<std::array<double, 3>, 3> relative_rotation{};
+        double rotation_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        std::array<double, 3> axis{{0, 0, 0}};
+        std::array<double, 4> quaternion_wxyz{{1, 0, 0, 0}};
+        double retained_orthonormality_error = std::numeric_limits<double>::quiet_NaN();
+        double duplicate_orthonormality_error = std::numeric_limits<double>::quiet_NaN();
+        double relative_rotation_determinant = std::numeric_limits<double>::quiet_NaN();
+    };
+
+    struct EndpointClassGeometry {
+        bool evaluated = false;
+        std::string residue_class;
+        std::vector<EndpointAtomMapping> atom_mapping;
+        double positional_closure_angstrom = std::numeric_limits<double>::quiet_NaN();
+        EndpointVectorMetric tangent;
+        double reversed_tangent_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        EndpointVectorMetric nh_direction;
+        bool retained_hydrogen_deleted_during_assembly = false;
+        bool duplicate_hydrogen_deleted_during_assembly = true;
+        EndpointPlaneMetric plane_normals;
+        EndpointFrameMetric endpoint_frames;
+        double periodic_omega_degrees = std::numeric_limits<double>::quiet_NaN();
+        double periodic_omega_trans_deviation_degrees = std::numeric_limits<double>::quiet_NaN();
+        double seam_n_ca_bond_length_angstrom = std::numeric_limits<double>::quiet_NaN();
+        double c_n_ca_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        double n_ca_c_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        double maximum_rigid_rotation_scalar_variation = std::numeric_limits<double>::quiet_NaN();
+        double maximum_repeated_seam_scalar_variation = std::numeric_limits<double>::quiet_NaN();
+    };
+
+    struct EndpointOrientationGeometryData {
+        bool evaluated = false;
+        std::map<std::string, EndpointClassGeometry> class_results;
+    };
+
     struct RotorSchemaEntry {
         std::vector<int> quartet_indices;
         std::vector<std::string> quartet_roles;
@@ -41,6 +118,7 @@ namespace PNAB {
         std::array<unsigned, 2> cyp_closure_endpoints{{0, 0}};
         std::array<unsigned, 2> mep_closure_endpoints{{0, 0}};
         TwoClassEnergyData two_class_energy;
+        EndpointOrientationGeometryData endpoint_orientation_geometry;
         ConformerData legacy_shared_coordinate_reference;
     };
 
@@ -73,6 +151,7 @@ namespace PNAB {
         double mep_closure_distance = std::numeric_limits<double>::quiet_NaN();
         double maximum_closure_distance = std::numeric_limits<double>::quiet_NaN();
         TwoClassEnergyData energy;
+        EndpointOrientationGeometryData endpoint_orientation_geometry;
         std::string pdb_path;
     };
 
@@ -89,6 +168,7 @@ namespace PNAB {
         double mep_closure_distance = std::numeric_limits<double>::quiet_NaN();
         TwoClassEnergyData energy;
         PeriodicSeamGeometryData periodic_seam_geometry;
+        EndpointOrientationGeometryData endpoint_orientation_geometry;
         std::string first_failure_stage = "none";
         bool accepted = false;
     };
@@ -126,7 +206,9 @@ namespace PNAB {
         TwoClassEvaluationResult evaluate(const std::vector<double> &cyp_angles,
                                           const std::vector<double> &mep_angles,
                                           bool include_all_seam_geometry = false,
-                                          bool include_seam_geometry_if_closure_passes = false);
+                                          bool include_seam_geometry_if_closure_passes = false,
+                                          bool include_endpoint_orientation_geometry = false,
+                                          bool include_endpoint_orientation_if_closure_passes = false);
 
         TwoClassMonteCarloResult runMonteCarlo(
             const std::vector<double> &initial_cyp_angles,
@@ -134,7 +216,9 @@ namespace PNAB {
             const std::string &output_prefix = "",
             bool capture_ledger = false,
             bool include_all_seam_geometry = false,
-            bool capture_ledger_seam_geometry = false);
+            bool capture_ledger_seam_geometry = false,
+            bool include_endpoint_orientation_geometry = false,
+            bool capture_ledger_endpoint_orientation_geometry = false);
 
     private:
         struct ClassUnitState {
@@ -145,6 +229,8 @@ namespace PNAB {
             std::vector<OpenBabel::OBRotor *> retained_rotors;
             std::vector<RotorSchemaEntry> schema;
             std::vector<std::string> atom_roles; // 1-based BaseUnit index -> source PDB atom name
+            std::vector<unsigned> template_serials; // 1-based BaseUnit index -> source PDB serial
+            std::vector<std::string> template_sources;
             std::array<unsigned, 2> closure_endpoints{{0, 0}};
         };
 
@@ -160,6 +246,8 @@ namespace PNAB {
         std::vector<double> applyAngles(ClassUnitState &state, const std::vector<double> &angles) const;
         std::vector<double> measuredAngles(const ClassUnitState &state) const;
         double closureDistance(const ClassUnitState &state);
+        EndpointClassGeometry endpointOrientationGeometry(
+            const ClassUnitState &state, double positional_closure);
         std::string acceptanceFailureStage(double cyp_closure, double mep_closure,
                                            const TwoClassEnergyData *energy) const;
         void writeAcceptedCandidate(TwoClassAcceptedCandidate &candidate,
@@ -172,6 +260,7 @@ namespace PNAB {
                                     const std::vector<double> &measured_mep,
                                     double cyp_closure, double mep_closure,
                                     const TwoClassEnergyData &energy,
+                                    const EndpointOrientationGeometryData *endpoint_orientation,
                                     const std::string &failure_stage) const;
     };
 }

@@ -15,6 +15,13 @@ trans-deviation, CYP and MEP maxima, and counts within 5, 10, 20, and 30
 degrees of trans. These fields are observational and are not added to the
 unchanged six-objective Pareto definition or production replay acceptance.
 
+Successful new deep evaluations also request
+`endpoint_orientation_geometry_v1` by default. The complete block is stored in
+`deep_evaluation`; stable class-level closure, tangent, N-H, plane-normal,
+frame-rotation, and periodic-omega-deviation scalars are copied into `ranking`
+for observational sorting and CSV analysis. These fields are not added to the
+six-objective Pareto calculation, replay acceptance, or any weighted score.
+
 The source record is copied verbatim into `source_record`. The
 `source_outcome` view retains its original first-failure stage, acceptance,
 duplicate status, metric availability, values, margins, and ratios. Results

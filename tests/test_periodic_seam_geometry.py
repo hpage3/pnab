@@ -104,7 +104,7 @@ def test_monte_carlo_disabled_output_and_rng_trace_are_unchanged():
     )
     explicit_disabled = bind.run_two_class_monte_carlo(
         runtime, backbone, bases, helical, CANDIDATE_360_VECTOR, MEP_SEED,
-        "", False, False, False,
+        "", False, False, False, False, False,
     )
     for result in (baseline, explicit_disabled):
         assert "periodic_seam_geometry" not in result["initial_evaluation"]

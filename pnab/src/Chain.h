@@ -30,6 +30,9 @@ namespace PNAB {
         std::array<unsigned, 4> phi_atom_indices{{0, 0, 0, 0}};
         std::array<std::string, 4> phi_atom_names;
         double phi_degrees = std::numeric_limits<double>::quiet_NaN();
+        // Internal mapping support for endpoint diagnostics; intentionally not
+        // serialized by periodic_seam_geometry_v1.
+        std::array<unsigned, 3> endpoint_auxiliary_atom_indices{{0, 0, 0}};
     };
 
     /** Complete, observational periodic-seam geometry for an assembled conformer. */
