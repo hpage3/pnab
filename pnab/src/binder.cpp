@@ -7,6 +7,11 @@
 #include <pybind11/stl_bind.h>
 #include <pybind11/iostream.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+
 #include "ConformationSearch.h"
 #include "TwoClassEvaluator.h"
 
@@ -26,6 +31,109 @@ namespace PNAB {
                 item["rotating_atom_name_mask"] = entry.rotating_atom_name_mask;
                 output.append(item);
             }
+            return output;
+        }
+
+        py::dict periodicSeamSummary(
+            const std::vector<const PeriodicSeamGeometry *> &seams) {
+            py::dict summary;
+            summary["seam_count"] = seams.size();
+            if (seams.empty())
+                return summary;
+            double minimum_omega = std::numeric_limits<double>::infinity();
+            double maximum_omega = -std::numeric_limits<double>::infinity();
+            double minimum_deviation = std::numeric_limits<double>::infinity();
+            double maximum_deviation = -std::numeric_limits<double>::infinity();
+            double deviation_sum = 0.0, sine_sum = 0.0, cosine_sum = 0.0;
+            std::array<unsigned, 4> within{{0, 0, 0, 0}};
+            for (const auto *seam : seams) {
+                minimum_omega = std::min(minimum_omega, seam->omega_degrees);
+                maximum_omega = std::max(maximum_omega, seam->omega_degrees);
+                minimum_deviation = std::min(minimum_deviation, seam->omega_trans_deviation_degrees);
+                maximum_deviation = std::max(maximum_deviation, seam->omega_trans_deviation_degrees);
+                deviation_sum += seam->omega_trans_deviation_degrees;
+                double radians = seam->omega_degrees * M_PI / 180.0;
+                sine_sum += std::sin(radians);
+                cosine_sum += std::cos(radians);
+                const std::array<double, 4> thresholds{{5.0, 10.0, 20.0, 30.0}};
+                for (unsigned i = 0; i < thresholds.size(); ++i)
+                    within[i] += seam->omega_trans_deviation_degrees <= thresholds[i];
+            }
+            summary["minimum_omega_degrees"] = minimum_omega;
+            summary["maximum_omega_degrees"] = maximum_omega;
+            summary["mean_signed_omega_degrees_circular"] =
+                std::atan2(sine_sum, cosine_sum) * 180.0 / M_PI;
+            summary["minimum_trans_deviation_degrees"] = minimum_deviation;
+            summary["maximum_trans_deviation_degrees"] = maximum_deviation;
+            summary["mean_trans_deviation_degrees"] = deviation_sum / seams.size();
+            summary["count_within_5_degrees_of_trans"] = within[0];
+            summary["count_within_10_degrees_of_trans"] = within[1];
+            summary["count_within_20_degrees_of_trans"] = within[2];
+            summary["count_within_30_degrees_of_trans"] = within[3];
+            summary["count_greater_than_30_degrees_from_trans"] = seams.size() - within[3];
+            return summary;
+        }
+
+        py::dict periodicSeamGeometryToPython(const PeriodicSeamGeometryData &geometry) {
+            py::dict output;
+            output["schema_version"] = "periodic_seam_geometry_v1";
+            output["seam_count"] = geometry.seams.size();
+            py::list seams;
+            std::map<std::string, std::vector<const PeriodicSeamGeometry *>> by_class;
+            std::map<std::string, std::vector<const PeriodicSeamGeometry *>> by_strand;
+            std::vector<const PeriodicSeamGeometry *> all;
+            for (const auto &seam : geometry.seams) {
+                py::dict item;
+                item["class"] = seam.residue_class;
+                item["strand"] = seam.strand;
+                item["source_repeat_index"] = seam.source_repeat_index;
+                item["destination_repeat_index"] = seam.destination_repeat_index;
+                py::dict omega;
+                omega["label"] = "periodic_omega";
+                omega["atom_indices"] = seam.omega_atom_indices;
+                omega["atom_names"] = seam.omega_atom_names;
+                omega["signed_degrees"] = seam.omega_degrees;
+                omega["trans_deviation_degrees"] = seam.omega_trans_deviation_degrees;
+                item["periodic_omega"] = omega;
+                py::dict phi;
+                phi["label"] = "periodic_phi";
+                phi["atom_indices"] = seam.phi_atom_indices;
+                phi["atom_names"] = seam.phi_atom_names;
+                phi["signed_degrees"] = seam.phi_degrees;
+                item["periodic_phi"] = phi;
+                seams.append(item);
+                all.push_back(&seam);
+                by_class[seam.residue_class].push_back(&seam);
+                by_strand[seam.strand].push_back(&seam);
+            }
+            output["seams"] = seams;
+            py::dict summaries;
+            py::dict overall = periodicSeamSummary(all);
+            summaries["overall"] = overall;
+            py::dict class_summaries, strand_summaries, class_counts, strand_counts;
+            py::dict class_maxima;
+            for (const auto &entry : by_class) {
+                py::dict value = periodicSeamSummary(entry.second);
+                class_summaries[py::str(entry.first)] = value;
+                class_counts[py::str(entry.first)] = entry.second.size();
+                class_maxima[py::str(entry.first)] =
+                    value["maximum_trans_deviation_degrees"];
+            }
+            for (const auto &entry : by_strand) {
+                strand_summaries[py::str(entry.first)] = periodicSeamSummary(entry.second);
+                strand_counts[py::str(entry.first)] = entry.second.size();
+            }
+            summaries["by_class"] = class_summaries;
+            summaries["by_strand"] = strand_summaries;
+            summaries["class_counts"] = class_counts;
+            summaries["strand_counts"] = strand_counts;
+            summaries["class_maximum_trans_deviation_degrees"] = class_maxima;
+            if (geometry.seams.empty())
+                summaries["whole_system_maximum_trans_deviation_degrees"] = py::none();
+            else
+                summaries["whole_system_maximum_trans_deviation_degrees"] =
+                    overall["maximum_trans_deviation_degrees"];
+            output["summaries"] = summaries;
             return output;
         }
 
@@ -107,6 +215,9 @@ namespace PNAB {
             output["combined_atom_count"] = energy.combined_atom_count;
             output["torsion_constraints_validity"] =
                 "valid: constructed from unchanged class-specific topology and atom indices; coordinate-buffer selection does not change torsion groups";
+            if (energy.periodic_seam_geometry.evaluated)
+                output["periodic_seam_geometry"] =
+                    periodicSeamGeometryToPython(energy.periodic_seam_geometry);
 
             const auto &legacy = result.legacy_shared_coordinate_reference;
             py::dict legacy_output;
@@ -163,6 +274,11 @@ namespace PNAB {
             candidate["metric_availability"] = availability;
             candidate["first_failure_stage"] = item.first_failure_stage;
             candidate["accepted_under_current_rules"] = item.accepted;
+            if (item.periodic_seam_geometry.evaluated) {
+                candidate["periodic_seam_geometry_evaluated"] = true;
+                candidate["periodic_seam_geometry"] =
+                    periodicSeamGeometryToPython(item.periodic_seam_geometry);
+            }
             return candidate;
         }
 
@@ -243,6 +359,9 @@ namespace PNAB {
                 candidate["maximum_closure_objective_angstrom"] =
                     item.maximum_closure_distance;
                 candidate["energies"] = twoClassEnergyToPython(item.energy);
+                if (item.energy.periodic_seam_geometry.evaluated)
+                    candidate["periodic_seam_geometry"] =
+                        periodicSeamGeometryToPython(item.energy.periodic_seam_geometry);
                 candidate["pdb_path"] = item.pdb_path;
                 accepted.append(candidate);
             }
@@ -288,13 +407,15 @@ namespace PNAB {
                                 std::vector<PNAB::Base> py_bases,
                                 PNAB::HelicalParameters hp,
                                 std::vector<double> cyp_angles,
-                                std::vector<double> mep_angles) {
+                                std::vector<double> mep_angles,
+                                bool include_all_seam_geometry = false) {
         Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
                           py_backbone.linker, py_backbone.fixed_bonds);
         Bases bases(py_bases);
         hp.computeHelicalParameters();
         TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
-        return twoClassResultToPython(evaluator.evaluate(cyp_angles, mep_angles));
+        return twoClassResultToPython(evaluator.evaluate(
+            cyp_angles, mep_angles, include_all_seam_geometry));
     }
 
     /** Run the explicit opt-in two-class Monte Carlo search. */
@@ -305,14 +426,17 @@ namespace PNAB {
                                        std::vector<double> initial_cyp_angles,
                                        std::vector<double> initial_mep_angles,
                                        std::string output_prefix = "",
-                                       bool capture_ledger = false) {
+                                       bool capture_ledger = false,
+                                       bool include_all_seam_geometry = false,
+                                       bool capture_ledger_seam_geometry = false) {
         Backbone backbone(py_backbone.file_path, py_backbone.interconnects,
                           py_backbone.linker, py_backbone.fixed_bonds);
         Bases bases(py_bases);
         hp.computeHelicalParameters();
         TwoClassEvaluator evaluator(runtime_params, backbone, hp, bases);
         return twoClassMonteCarloToPython(evaluator.runMonteCarlo(
-            initial_cyp_angles, initial_mep_angles, output_prefix, capture_ledger));
+            initial_cyp_angles, initial_mep_angles, output_prefix, capture_ledger,
+            include_all_seam_geometry, capture_ledger_seam_geometry));
     }
 
     /**
@@ -401,6 +525,7 @@ namespace PNAB {
         m.def("evaluate_two_class", &PNAB::evaluate_two_class,
               py::arg("runtime_params"), py::arg("backbone"), py::arg("bases"),
               py::arg("helical_params"), py::arg("cyp_angles"), py::arg("mep_angles"),
+              py::arg("include_all_seam_geometry") = false,
               py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
               "Deterministically evaluate independent CYP and MEP four-angle vectors in degrees.");
         m.def("run_two_class_monte_carlo", &PNAB::run_two_class_monte_carlo,
@@ -408,6 +533,8 @@ namespace PNAB {
               py::arg("helical_params"), py::arg("initial_cyp_angles"),
               py::arg("initial_mep_angles"), py::arg("output_prefix") = "",
               py::arg("capture_ledger") = false,
+              py::arg("include_all_seam_geometry") = false,
+              py::arg("capture_ledger_seam_geometry") = false,
               py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>(),
               "Run the opt-in independent CYP/MEP eight-component Monte Carlo search.");
     }

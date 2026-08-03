@@ -17,6 +17,27 @@
 
 namespace PNAB {
 
+    /** One covalently present inter-repeat peptide seam in the assembled topology. */
+    struct PeriodicSeamGeometry {
+        std::string residue_class;
+        std::string strand;
+        unsigned source_repeat_index = 0;
+        unsigned destination_repeat_index = 0;
+        std::array<unsigned, 4> omega_atom_indices{{0, 0, 0, 0}};
+        std::array<std::string, 4> omega_atom_names;
+        double omega_degrees = std::numeric_limits<double>::quiet_NaN();
+        double omega_trans_deviation_degrees = std::numeric_limits<double>::quiet_NaN();
+        std::array<unsigned, 4> phi_atom_indices{{0, 0, 0, 0}};
+        std::array<std::string, 4> phi_atom_names;
+        double phi_degrees = std::numeric_limits<double>::quiet_NaN();
+    };
+
+    /** Complete, observational periodic-seam geometry for an assembled conformer. */
+    struct PeriodicSeamGeometryData {
+        bool evaluated = false;
+        std::vector<PeriodicSeamGeometry> seams;
+    };
+
     /** Diagnostic energy and coordinate data for an opt-in two-class conformer. */
     struct TwoClassEnergyData {
         double cyp_bond_energy = std::numeric_limits<double>::quiet_NaN();
@@ -40,6 +61,7 @@ namespace PNAB {
         std::vector<std::array<double, 3>> strand_backbone_probe_coordinates;
         std::vector<unsigned> strand_atom_counts;
         unsigned combined_atom_count = 0;
+        PeriodicSeamGeometryData periodic_seam_geometry;
         OpenBabel::OBMol molecule;
     };
 
@@ -90,7 +112,8 @@ namespace PNAB {
               std::string ff_type, std::array<unsigned, 2> &range, bool hexad,
               std::vector<bool> build_strand = {true, false, false, false, false, false},
               std::vector<bool> strand_orientation = {true, true, true, true, true, true},
-              double glycosidic_bond_distance = 0.0);
+              double glycosidic_bond_distance = 0.0,
+              bool prepare_periodic_seam_geometry = false);
 
         /**
         * @brief Destructor for the chain class
@@ -141,7 +164,11 @@ namespace PNAB {
         */
         PNAB::TwoClassEnergyData generateTwoClassConformerData(
             double *cyp_conf, double *mep_conf, PNAB::HelicalParameters &hp,
-            const std::vector<double> *energy_filter = nullptr);
+            const std::vector<double> *energy_filter = nullptr,
+            bool include_all_seam_geometry = false);
+
+        /** Evaluate all actual inter-repeat omega quartets and companion phi quartets. */
+        PNAB::PeriodicSeamGeometryData evaluatePeriodicSeamGeometry() const;
 
     private:
         std::vector<OpenBabel::OBMol> v_chain_ = std::vector<OpenBabel::OBMol>(6); //!< @brief A vector of OpenBabel::OBMol containing the molecules for each strand in the system
@@ -167,6 +194,7 @@ namespace PNAB {
              hexad_; //!< @brief Whether we are building a hexad, RuntimeParameters::is_hexad
         std::vector<bool> strand_orientation_; //!< @brief A vector containing the orientation of each strand in the hexad, RuntimeParameters::strand_orientation
         double glycosidic_bond_distance_; //!< @brief The distance of the glycosidic bond, RuntimeParameters::glycosidic_bond_distance
+        bool prepare_periodic_seam_geometry_; //!< @brief Whether to retain opt-in seam quartets during topology setup
         OpenBabel::OBForceField *pFF_; //!< @brief The openbabel force field. Used to compute the energy of the system
         std::array<unsigned, 2> monomer_bb_index_range_; //!< @brief Backbone index range for the first nucleotide
         std::vector<std::vector<unsigned>> v_bb_start_index_ = std::vector<std::vector<unsigned>>(6); /*!< @brief A vector containing a vector of the starting
@@ -182,6 +210,7 @@ namespace PNAB {
         std::array<std::vector<std::vector<unsigned>>, 2> class_angles_; //!< @brief Global atom triples for representative CYP and MEP seam angles
         std::array<bool, 2> class_seam_available_{{false, false}}; //!< @brief Whether a representative seam exists for each class
         std::array<OpenBabel::OBFFConstraints, 2> class_bond_constraints_; //!< @brief Class-specific seam bond constraints
+        std::vector<PNAB::PeriodicSeamGeometry> periodic_seam_topology_; //!< @brief Actual assembled inter-repeat peptide quartets
 
         OpenBabel::OBFFConstraints constraintsBond_, //!< @brief Setting all atoms not forming the new bond between the first two nucleotides to be ignored during bond energy computation
                                    constraintsAng_, //!< @brief An empty constraint object for angles; Energy groups are used for the angle terms

@@ -372,6 +372,36 @@ def _empty_metrics(source: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     return {name: source_ledger._metric(None, source["metrics"][name]["threshold"], False) for name in METRICS}
 
 
+def _omega_observations(geometry: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Flatten ranking-only omega observations without changing Pareto objectives."""
+
+    empty = {
+        "maximum_periodic_omega_trans_deviation_degrees": None,
+        "mean_periodic_omega_trans_deviation_degrees": None,
+        "cyp_maximum_periodic_omega_trans_deviation_degrees": None,
+        "mep_maximum_periodic_omega_trans_deviation_degrees": None,
+        "periodic_omega_count_within_5_degrees_of_trans": None,
+        "periodic_omega_count_within_10_degrees_of_trans": None,
+        "periodic_omega_count_within_20_degrees_of_trans": None,
+        "periodic_omega_count_within_30_degrees_of_trans": None,
+    }
+    if not geometry:
+        return empty
+    summaries = geometry["summaries"]
+    overall = summaries["overall"]
+    by_class = summaries["by_class"]
+    return {
+        "maximum_periodic_omega_trans_deviation_degrees": overall["maximum_trans_deviation_degrees"],
+        "mean_periodic_omega_trans_deviation_degrees": overall["mean_trans_deviation_degrees"],
+        "cyp_maximum_periodic_omega_trans_deviation_degrees": by_class["CYP"]["maximum_trans_deviation_degrees"],
+        "mep_maximum_periodic_omega_trans_deviation_degrees": by_class["MEP"]["maximum_trans_deviation_degrees"],
+        "periodic_omega_count_within_5_degrees_of_trans": overall["count_within_5_degrees_of_trans"],
+        "periodic_omega_count_within_10_degrees_of_trans": overall["count_within_10_degrees_of_trans"],
+        "periodic_omega_count_within_20_degrees_of_trans": overall["count_within_20_degrees_of_trans"],
+        "periodic_omega_count_within_30_degrees_of_trans": overall["count_within_30_degrees_of_trans"],
+    }
+
+
 def _evaluate_job(job: Mapping[str, Any]) -> Dict[str, Any]:
     source = job["record"]
     started = time.perf_counter()
@@ -384,6 +414,7 @@ def _evaluate_job(job: Mapping[str, Any]) -> Dict[str, Any]:
         result = bind.evaluate_two_class(
             *inputs, source["state"]["requested_cyp_vector_degrees"],
             source["state"]["requested_mep_vector_degrees"],
+            True,
         )
         metrics = _deep_metrics(result, source)
         if not all(item["evaluated"] and item["value"] is not None for item in metrics.values()):
@@ -399,6 +430,8 @@ def _evaluate_job(job: Mapping[str, Any]) -> Dict[str, Any]:
         "later_metric_worse_than_source_first_failure": False, "worst_deep_metric": None,
     }
     elapsed = time.perf_counter() - started
+    periodic_geometry = result.get("periodic_seam_geometry") if result else None
+    omega_observations = _omega_observations(periodic_geometry)
     return {
         "schema_version": ENRICHED_SCHEMA,
         "source_schema_version": source["schema_version"],
@@ -424,6 +457,8 @@ def _evaluate_job(job: Mapping[str, Any]) -> Dict[str, Any]:
             "measured_mep_vector_degrees": result["measured_angles_degrees"]["MEP"] if result else None,
             "metrics": metrics, "replay_accepted": replay_accepted,
             "replay_first_failure_stage": replay_stage, **comparison,
+            "periodic_seam_geometry_evaluated": periodic_geometry is not None,
+            "periodic_seam_geometry": periodic_geometry,
             "runtime_seconds": elapsed,
         },
         "ranking": {
@@ -432,6 +467,7 @@ def _evaluate_job(job: Mapping[str, Any]) -> Dict[str, Any]:
             "number_dominated": None, "cluster_id_2_degrees": None,
             "cluster_id_5_degrees": None, "cluster_id_10_degrees": None,
             "maximum_wrapped_angular_distance_from_source_initial_seed_degrees": source["state"]["maximum_wrapped_component_distance_to_initial_seed_degrees"],
+            **omega_observations,
         },
     }
 
@@ -483,6 +519,8 @@ def _annotate(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             label: {
                 "by_worst_normalized_ratio": [r["enriched_record_id"] for r in sorted((x for x in successful if x["source_outcome"]["accepted"] is accepted), key=lambda x: (x["ranking"]["worst_normalized_ratio"], x["enriched_record_id"]))],
                 "by_minimum_threshold_margin": [r["enriched_record_id"] for r in sorted((x for x in successful if x["source_outcome"]["accepted"] is accepted), key=lambda x: (-x["ranking"]["minimum_threshold_margin"], x["enriched_record_id"]))],
+                "by_maximum_periodic_omega_trans_deviation": [r["enriched_record_id"] for r in sorted((x for x in successful if x["source_outcome"]["accepted"] is accepted and x["ranking"].get("maximum_periodic_omega_trans_deviation_degrees") is not None), key=lambda x: (x["ranking"]["maximum_periodic_omega_trans_deviation_degrees"], x["enriched_record_id"]))],
+                "by_mean_periodic_omega_trans_deviation": [r["enriched_record_id"] for r in sorted((x for x in successful if x["source_outcome"]["accepted"] is accepted and x["ranking"].get("mean_periodic_omega_trans_deviation_degrees") is not None), key=lambda x: (x["ranking"]["mean_periodic_omega_trans_deviation_degrees"], x["enriched_record_id"]))],
             } for accepted, label in ((True, "source_accepted"), (False, "source_rejected"))
         },
         "pareto": {"objectives": list(OBJECTIVES), "eligible_count": len(successful), "front_size": len(front), "accepted_on_front": sum(r["source_outcome"]["accepted"] for r in front), "rejected_on_front": sum(not r["source_outcome"]["accepted"] for r in front), "front_enriched_record_ids": sorted(r["enriched_record_id"] for r in front)},
@@ -577,6 +615,21 @@ def _write_report(records: Sequence[Mapping[str, Any]], summary: Mapping[str, An
     lines += ["", "## Worst-ratio ranking", ""]
     for group, data in summary["rankings"].items():
         lines.append(f"- {group}: " + ", ".join(f"`{identifier[:12]}`" for identifier in data["by_worst_normalized_ratio"]))
+    lines += ["", "## Periodic omega observations", ""]
+    for record in records:
+        ranking = record["ranking"]
+        maximum = ranking.get("maximum_periodic_omega_trans_deviation_degrees")
+        mean = ranking.get("mean_periodic_omega_trans_deviation_degrees")
+        if maximum is not None:
+            lines.append(
+                f"- `{record['source_record_id'][:12]}`: maximum trans deviation {maximum:.6f}°, "
+                f"mean {mean:.6f}°; CYP maximum {ranking['cyp_maximum_periodic_omega_trans_deviation_degrees']:.6f}°, "
+                f"MEP maximum {ranking['mep_maximum_periodic_omega_trans_deviation_degrees']:.6f}°; "
+                f"within 5°/10°/20°/30° = {ranking['periodic_omega_count_within_5_degrees_of_trans']}/"
+                f"{ranking['periodic_omega_count_within_10_degrees_of_trans']}/"
+                f"{ranking['periodic_omega_count_within_20_degrees_of_trans']}/"
+                f"{ranking['periodic_omega_count_within_30_degrees_of_trans']}."
+            )
     lines += ["", "## Pareto and clustering", "", f"- Pareto front: {summary['pareto']['front_size']} of {summary['pareto']['eligible_count']} complete records ({summary['pareto']['accepted_on_front']} source accepted; {summary['pareto']['rejected_on_front']} source rejected)."]
     for key, data in summary["clustering"].items(): lines.append(f"- {data['threshold_degrees']:g}°: {data['cluster_count']} clusters")
     lines += ["", "## Source-versus-deep findings", "", f"- Records with later defects unavailable after the original first failure: {len(summary['records_with_additional_later_defects'])}", f"- Original first failure remains the worst normalized defect: {summary['source_first_failure_remains_worst_count']}", f"- A later metric is worse than the original first-failure metric: {summary['later_metric_worse_count']}"]

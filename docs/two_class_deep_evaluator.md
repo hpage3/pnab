@@ -7,6 +7,14 @@ CYP/MEP evaluator without an energy filter, so both closure values, both seam
 bond and seam angle values, and all whole-system energy terms are evaluated.
 It does not run a conformational search or alter production behavior.
 
+Successful deep evaluations request complete periodic seam geometry by
+default. The peptide omega quartet is `CA'(i)-C'(i)-N''(i)-CA(i+1)`; the
+distinct `C'(i)-N''(i)-CA(i+1)-C(i+1)` quartet is reported separately as
+periodic phi. Enriched ranking fields include maximum and mean omega
+trans-deviation, CYP and MEP maxima, and counts within 5, 10, 20, and 30
+degrees of trans. These fields are observational and are not added to the
+unchanged six-objective Pareto definition or production replay acceptance.
+
 The source record is copied verbatim into `source_record`. The
 `source_outcome` view retains its original first-failure stage, acceptance,
 duplicate status, metric availability, values, margins, and ratios. Results

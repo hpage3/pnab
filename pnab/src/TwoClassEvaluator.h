@@ -88,6 +88,7 @@ namespace PNAB {
         double cyp_closure_distance = std::numeric_limits<double>::quiet_NaN();
         double mep_closure_distance = std::numeric_limits<double>::quiet_NaN();
         TwoClassEnergyData energy;
+        PeriodicSeamGeometryData periodic_seam_geometry;
         std::string first_failure_stage = "none";
         bool accepted = false;
     };
@@ -123,13 +124,17 @@ namespace PNAB {
                           HelicalParameters helical_params, Bases bases);
 
         TwoClassEvaluationResult evaluate(const std::vector<double> &cyp_angles,
-                                          const std::vector<double> &mep_angles);
+                                          const std::vector<double> &mep_angles,
+                                          bool include_all_seam_geometry = false,
+                                          bool include_seam_geometry_if_closure_passes = false);
 
         TwoClassMonteCarloResult runMonteCarlo(
             const std::vector<double> &initial_cyp_angles,
             const std::vector<double> &initial_mep_angles,
             const std::string &output_prefix = "",
-            bool capture_ledger = false);
+            bool capture_ledger = false,
+            bool include_all_seam_geometry = false,
+            bool capture_ledger_seam_geometry = false);
 
     private:
         struct ClassUnitState {

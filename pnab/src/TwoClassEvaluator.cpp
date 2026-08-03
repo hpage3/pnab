@@ -193,7 +193,9 @@ double TwoClassEvaluator::closureDistance(const ClassUnitState &state) {
 }
 
 TwoClassEvaluationResult TwoClassEvaluator::evaluate(const vector<double> &cyp_angles,
-                                                     const vector<double> &mep_angles) {
+                                                     const vector<double> &mep_angles,
+                                                     bool include_all_seam_geometry,
+                                                     bool include_seam_geometry_if_closure_passes) {
     auto cyp = makeClassUnit("CYP", cyp_base_);
     auto mep = makeClassUnit("MEP", mep_base_);
     validateSchemas(*cyp, *mep);
@@ -218,12 +220,17 @@ TwoClassEvaluationResult TwoClassEvaluator::evaluate(const vector<double> &cyp_a
     auto backbone_range = cyp->base_unit.getBackboneIndexRange();
     array<unsigned, 2> chain_range{{static_cast<unsigned>(backbone_range[0]),
                                     static_cast<unsigned>(backbone_range[1])}};
+    bool evaluate_seam_geometry = include_all_seam_geometry ||
+        (include_seam_geometry_if_closure_passes &&
+         result.cyp_closure_distance <= runtime_params_.max_distance &&
+         result.mep_closure_distance <= runtime_params_.max_distance);
     Chain two_class_chain(bases_, backbone_, runtime_params_.strand, runtime_params_.ff_type,
                           chain_range, runtime_params_.is_hexad, runtime_params_.build_strand,
                           runtime_params_.strand_orientation,
-                          runtime_params_.glycosidic_bond_distance);
+                          runtime_params_.glycosidic_bond_distance, evaluate_seam_geometry);
     result.two_class_energy = two_class_chain.generateTwoClassConformerData(
-        cyp->molecule.GetCoordinates(), mep->molecule.GetCoordinates(), helical_params_);
+        cyp->molecule.GetCoordinates(), mep->molecule.GetCoordinates(), helical_params_,
+        nullptr, evaluate_seam_geometry);
 
     // Exercise the unmodified legacy single-buffer path deterministically for
     // regression comparison. It intentionally sends the CYP coordinate buffer
@@ -336,6 +343,7 @@ void TwoClassEvaluator::captureLedgerCandidate(
     candidate.energy.torsion_available = energy.torsion_available;
     candidate.energy.vdw_available = energy.vdw_available;
     candidate.energy.total_available = energy.total_available;
+    candidate.periodic_seam_geometry = energy.periodic_seam_geometry;
     candidate.first_failure_stage = failure_stage;
     candidate.accepted = failure_stage == "none";
     result.ledger_candidates.push_back(candidate);
@@ -345,7 +353,9 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
     const vector<double> &initial_cyp_angles,
     const vector<double> &initial_mep_angles,
     const string &output_prefix,
-    bool capture_ledger) {
+    bool capture_ledger,
+    bool include_all_seam_geometry,
+    bool capture_ledger_seam_geometry) {
     if (runtime_params_.energy_filter.size() != 5)
         throw runtime_error("Two-class Monte Carlo requires exactly five energy thresholds");
     if (!(runtime_params_.monte_carlo_temperature > 0.0))
@@ -354,7 +364,10 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
     auto wall_start = chrono::steady_clock::now();
     TwoClassMonteCarloResult result;
     result.ledger_capture_enabled = capture_ledger;
-    result.initial_evaluation = evaluate(initial_cyp_angles, initial_mep_angles);
+    result.initial_evaluation = evaluate(
+        initial_cyp_angles, initial_mep_angles,
+        include_all_seam_geometry,
+        capture_ledger && capture_ledger_seam_geometry);
     result.initial_first_failure_stage = acceptanceFailureStage(
         result.initial_evaluation.cyp_closure_distance,
         result.initial_evaluation.mep_closure_distance,
@@ -391,7 +404,9 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
     Chain chain(bases_, backbone_, runtime_params_.strand, runtime_params_.ff_type,
                 chain_range, runtime_params_.is_hexad, runtime_params_.build_strand,
                 runtime_params_.strand_orientation,
-                runtime_params_.glycosidic_bond_distance);
+                runtime_params_.glycosidic_bond_distance,
+                include_all_seam_geometry ||
+                    (capture_ledger && capture_ledger_seam_geometry));
 
     double current_cyp_closure = closureDistance(*cyp);
     double current_mep_closure = closureDistance(*mep);
@@ -500,6 +515,9 @@ TwoClassMonteCarloResult TwoClassEvaluator::runMonteCarlo(
                     helical_params_, &runtime_params_.energy_filter);
                 failure_stage = acceptanceFailureStage(current_cyp_closure,
                                                        current_mep_closure, &energy);
+                if ((failure_stage == "none" && include_all_seam_geometry) ||
+                    (capture_ledger && capture_ledger_seam_geometry))
+                    energy.periodic_seam_geometry = chain.evaluatePeriodicSeamGeometry();
                 captureLedgerCandidate(
                     result, result.proposals, false, current_cyp, current_mep,
                     measured_cyp, measured_mep, current_cyp_closure,

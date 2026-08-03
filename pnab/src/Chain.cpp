@@ -5,6 +5,7 @@
 #include "Chain.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 using namespace std;
 using namespace PNAB;
@@ -12,10 +13,11 @@ using namespace OpenBabel;
 
 Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> strand, std::string ff_type,
              std::array<unsigned, 2> &range, bool hexad, std::vector<bool> build_strand, std::vector<bool> strand_orientation,
-             double glycosidic_bond_distance) {
+             double glycosidic_bond_distance, bool prepare_periodic_seam_geometry) {
 
     // Set some variables
     glycosidic_bond_distance_ = glycosidic_bond_distance;
+    prepare_periodic_seam_geometry_ = prepare_periodic_seam_geometry;
     build_strand_ = build_strand;
     strand_orientation_ = strand_orientation;
     hexad_ = hexad;
@@ -107,7 +109,8 @@ ConformerData Chain::generateConformerData(double *conf, HelicalParameters &hp, 
 
 TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double *mep_conf,
                                                         HelicalParameters &hp,
-                                                        const vector<double> *energy_filter) {
+                                                        const vector<double> *energy_filter,
+                                                        bool include_all_seam_geometry) {
     unsigned num_coords = 0;
     for (unsigned i = 0; i < 6; ++i) {
         if (build_strand_[i])
@@ -129,6 +132,8 @@ TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double
 
     combined_chain_.SetCoordinates(xyz.data());
     data.combined_atom_count = combined_chain_.NumAtoms();
+    if (include_all_seam_geometry)
+        data.periodic_seam_geometry = evaluatePeriodicSeamGeometry();
 
     unsigned offset = 0;
     for (unsigned i = 0; i < 6; ++i) {
@@ -215,6 +220,29 @@ TwoClassEnergyData Chain::generateTwoClassConformerData(double *cyp_conf, double
     orderResidues(&data.molecule);
 
     return data;
+}
+
+PeriodicSeamGeometryData Chain::evaluatePeriodicSeamGeometry() const {
+    PeriodicSeamGeometryData result;
+    for (auto seam : periodic_seam_topology_) {
+        const auto &omega_indices = seam.omega_atom_indices;
+        const auto &phi_indices = seam.phi_atom_indices;
+        OBMol &combined = const_cast<OBMol &>(combined_chain_);
+        seam.omega_degrees = combined.GetTorsion(
+            omega_indices[0], omega_indices[1], omega_indices[2], omega_indices[3]);
+        seam.omega_degrees = remainder(seam.omega_degrees, 360.0);
+        seam.omega_trans_deviation_degrees = min(
+            abs(seam.omega_degrees - 180.0), abs(seam.omega_degrees + 180.0));
+        seam.phi_degrees = combined.GetTorsion(
+            phi_indices[0], phi_indices[1], phi_indices[2], phi_indices[3]);
+        seam.phi_degrees = remainder(seam.phi_degrees, 360.0);
+        result.seams.push_back(seam);
+    }
+    if (chain_length_ > 1 && result.seams.empty()) {
+        throw runtime_error("No periodic peptide seams found in assembled topology");
+    }
+    result.evaluated = true;
+    return result;
 }
 
 void Chain::orderResidues(OBMol* molecule) {
@@ -615,6 +643,63 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
     }
 
     vector<int> bond_atoms;
+
+    // Retain every actual inter-repeat peptide quartet while the strand-local
+    // topology and stable atom IDs are available. new_bond_ids has one N''-CA
+    // pair per covalently assembled seam; no terminal pair is synthesized.
+    if (prepare_periodic_seam_geometry_) {
+    for (unsigned seam_index = 0; seam_index + 1 < new_bond_ids.size(); seam_index += 2) {
+        OBAtom *n_double_prime = chain.GetAtomById(new_bond_ids[seam_index]);
+        OBAtom *next_ca = chain.GetAtomById(new_bond_ids[seam_index + 1]);
+        OBAtom *c_prime = nullptr;
+        FOR_NBORS_OF_ATOM(neighbor, n_double_prime) {
+            if (neighbor->GetIdx() != next_ca->GetIdx() && neighbor->GetAtomicNum() == 6) {
+                c_prime = &*neighbor;
+                break;
+            }
+        }
+        OBAtom *ca_prime = nullptr;
+        if (c_prime) {
+            FOR_NBORS_OF_ATOM(neighbor, c_prime) {
+                if (neighbor->GetIdx() != n_double_prime->GetIdx() && neighbor->GetAtomicNum() == 6) {
+                    ca_prime = &*neighbor;
+                    break;
+                }
+            }
+        }
+        OBAtom *next_c = nullptr;
+        FOR_NBORS_OF_ATOM(neighbor, next_ca) {
+            if (neighbor->GetIdx() == n_double_prime->GetIdx() || neighbor->GetAtomicNum() != 6)
+                continue;
+            bool has_oxygen = false;
+            FOR_NBORS_OF_ATOM(second_neighbor, &*neighbor) {
+                if (second_neighbor->GetAtomicNum() == 8) {
+                    has_oxygen = true;
+                    break;
+                }
+            }
+            if (has_oxygen) {
+                next_c = &*neighbor;
+                break;
+            }
+        }
+        if (!ca_prime || !c_prime || !n_double_prime || !next_ca || !next_c)
+            throw runtime_error("Cannot map periodic peptide omega/phi quartet from assembled seam topology");
+        PeriodicSeamGeometry seam;
+        seam.residue_class = chain_index % 2 == 0 ? "CYP" : "MEP";
+        seam.strand = string(1, static_cast<char>('A' + chain_index));
+        unsigned ordinal = seam_index / 2;
+        seam.source_repeat_index = strand_orientation_[chain_index] ? ordinal + 1 : ordinal + 2;
+        seam.destination_repeat_index = strand_orientation_[chain_index] ? ordinal + 2 : ordinal + 1;
+        seam.omega_atom_indices = {{ca_prime->GetIdx() + offset, c_prime->GetIdx() + offset,
+                                     n_double_prime->GetIdx() + offset, next_ca->GetIdx() + offset}};
+        seam.omega_atom_names = {{"CA'", "C'", "N''", "CA"}};
+        seam.phi_atom_indices = {{c_prime->GetIdx() + offset, n_double_prime->GetIdx() + offset,
+                                   next_ca->GetIdx() + offset, next_c->GetIdx() + offset}};
+        seam.phi_atom_names = {{"C'", "N''", "CA", "C"}};
+        periodic_seam_topology_.push_back(seam);
+    }
+    }
 
     unsigned class_index = chain_index % 2;
     if (!class_seam_available_[class_index] && chain_length_ != 1 && new_bond_ids.size() >= 2) {

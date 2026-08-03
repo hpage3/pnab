@@ -35,4 +35,18 @@ python two_class_candidate_ledger.py \
 
 Python callers opt in with `LedgerOptions(enabled=True, output_path=..., run_id=..., source_platform=...)` and `run_two_class_monte_carlo`. Disabled calls delegate to the unchanged binding call and do not create files. The JSONL writer batches complete records in append mode. Merging validates required fields and schema versions, rejects content collisions, removes exact repeated records by stable record ID, preserves per-record host metadata, and sorts independently of input order.
 
+`LedgerOptions(capture_periodic_seam_geometry=True)` additionally requests the
+complete assembled periodic peptide-seam observation for each captured record.
+It retains schema `two_class_candidate_ledger_v1`: the optional
+`periodic_seam_geometry` object contains an `evaluated` flag and a `value` with
+the complete `periodic_seam_geometry_v1` block. Old records without the field
+remain valid. With capture disabled, the ledger bytes and fields are unchanged.
+Geometry is never evaluated for closure-failing proposals.
+
+The deterministic binding exposes the same observation as
+`evaluate_two_class(..., include_all_seam_geometry=True)`. Its default is
+false, so the prior return shape contains no seam array. The Monte Carlo
+binding separates initial/accepted capture (`include_all_seam_geometry`) from
+ledger-selected capture (`capture_ledger_seam_geometry`).
+
 Reports keep accepted and rejected ranking groups separate. Pareto analysis uses only candidates with all six required normalized objectives. Requested-angle clusters use wrapped component distances and deterministic connected components at 2°, 5°, and 10°; they are proximity families, not physical basins.

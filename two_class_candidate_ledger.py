@@ -14,6 +14,7 @@ ratios are JSON ``null``.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import dataclasses
 import datetime as _datetime
@@ -78,6 +79,7 @@ class LedgerOptions:
     output_path: Optional[os.PathLike] = None
     run_id: Optional[str] = None
     source_platform: Optional[str] = None
+    capture_periodic_seam_geometry: bool = False
 
 
 def _canonical_json(value: Any) -> str:
@@ -136,7 +138,7 @@ def _open_babel_metadata(binding_path: Path) -> Dict[str, Optional[str]]:
         if adjacent.is_file():
             executable = str(adjacent)
     version = _run_command((executable, "-V")) if executable else None
-    return {
+    record = {
         "version": version,
         "library_path": library_path,
         "library_sha256": _sha256(Path(library_path)) if library_path else None,
@@ -175,6 +177,30 @@ def wrapped_angular_difference(a: float, b: float) -> float:
 
     delta = abs((float(a) - float(b)) % 360.0)
     return min(delta, 360.0 - delta)
+
+
+def wrap_signed_degrees(angle: float) -> float:
+    """Wrap an angle to [-180, 180]."""
+
+    wrapped = (float(angle) + 180.0) % 360.0 - 180.0
+    return 180.0 if wrapped == -180.0 and float(angle) > 0.0 else wrapped
+
+
+def trans_deviation_degrees(angle: float) -> float:
+    """Return wrapped absolute deviation from peptide trans (±180°)."""
+
+    wrapped = wrap_signed_degrees(angle)
+    return min(abs(wrapped - 180.0), abs(wrapped + 180.0))
+
+
+def circular_mean_degrees(angles: Sequence[float]) -> Optional[float]:
+    """Return a signed circular mean, avoiding arithmetic averaging at ±180°."""
+
+    if not angles:
+        return None
+    sine = sum(math.sin(math.radians(float(angle))) for angle in angles)
+    cosine = sum(math.cos(math.radians(float(angle))) for angle in angles)
+    return math.degrees(math.atan2(sine, cosine))
 
 
 def maximum_wrapped_component_distance(a: Sequence[float], b: Sequence[float]) -> float:
@@ -319,6 +345,13 @@ def _build_record(
             "duplicate_rule_reason": "not_applicable_to_two_class_monte_carlo",
         },
     }
+    if "periodic_seam_geometry_evaluated" in raw:
+        geometry = copy.deepcopy(raw.get("periodic_seam_geometry"))
+        record["periodic_seam_geometry"] = {
+            "evaluated": bool(raw["periodic_seam_geometry_evaluated"]),
+            "value": geometry,
+        }
+    return record
 
 
 def _ledger_path(output_path: os.PathLike) -> Path:
@@ -358,7 +391,8 @@ def run_two_class_monte_carlo(
 
     result = bind.run_two_class_monte_carlo(
         runtime, backbone, bases, helical, list(initial_cyp_angles),
-        list(initial_mep_angles), output_prefix, True,
+        list(initial_mep_angles), output_prefix, True, False,
+        options.capture_periodic_seam_geometry,
     )
     metadata = collect_run_metadata(bind.__file__, options.source_platform)
     captured = result.get("ledger_candidates", [])
@@ -405,6 +439,12 @@ def validate_record(record: Mapping[str, Any], source: str = "ledger") -> None:
                 raise LedgerError(f"Metric {name!r} lacks {field!r} in {source}")
         if not metric["evaluated"] and any(metric[field] is not None for field in ("value", "margin", "ratio")):
             raise LedgerError(f"Unavailable metric {name!r} must use null value, margin, and ratio in {source}")
+    geometry = record.get("periodic_seam_geometry")
+    if geometry is not None:
+        if "evaluated" not in geometry or "value" not in geometry:
+            raise LedgerError(f"Optional periodic_seam_geometry lacks evaluated/value in {source}")
+        if not geometry["evaluated"] and geometry["value"] is not None:
+            raise LedgerError(f"Unevaluated periodic_seam_geometry must use null value in {source}")
 
 
 def load_ledgers(paths: Iterable[os.PathLike]) -> List[Dict[str, Any]]:
