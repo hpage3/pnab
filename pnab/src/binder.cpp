@@ -11,6 +11,9 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <cstdlib>
+#include <string>
+#include <openbabel/plugin.h>
 
 #include "ConformationSearch.h"
 #include "TwoClassEvaluator.h"
@@ -569,6 +572,19 @@ namespace PNAB {
      * @sa run
      */ 
     PYBIND11_MODULE(bind, m) {
+#ifdef _WIN32
+        const char* conda_prefix = std::getenv("CONDA_PREFIX");
+        if (conda_prefix && *conda_prefix) {
+            const std::string prefix(conda_prefix);
+            const std::string libdir = prefix + "\\Library\\bin";
+            const std::string datadir = prefix + "\\share\\openbabel";
+
+            _putenv_s("BABEL_LIBDIR", libdir.c_str());
+            _putenv_s("BABEL_DATADIR", datadir.c_str());
+        }
+#endif
+
+        OpenBabel::OBPlugin::LoadAllPlugins();
         m.doc() = "Nucleic Acid Builder";
 
         py::class_<PNAB::RuntimeParameters>(m, "RuntimeParameters")

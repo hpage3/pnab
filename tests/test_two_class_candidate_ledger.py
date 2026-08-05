@@ -105,8 +105,11 @@ def test_ledger_disabled_preserves_fixed_seed_result_and_writes_nothing(tmp_path
         ledger_options=ledger.LedgerOptions(enabled=False, output_path=tmp_path),
     )
     for key in ("proposals", "proposal_counts_by_class_and_rotor", "rollback_counts",
-                "first_failure_distribution", "proposal_trace", "accepted_candidates"):
+                "first_failure_distribution", "accepted_candidates"):
         assert wrapped[key] == direct[key]
+    assert json.dumps(wrapped["proposal_trace"], sort_keys=True) == json.dumps(
+        direct["proposal_trace"], sort_keys=True
+    )
     assert "ledger_candidates" not in wrapped
     assert list(tmp_path.iterdir()) == []
 

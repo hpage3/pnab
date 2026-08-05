@@ -17,6 +17,8 @@
 
 namespace PNAB {
 
+    OpenBabel::OBForceField* findForceField(const std::string& name);
+
     /** One covalently present inter-repeat peptide seam in the assembled topology. */
     struct PeriodicSeamGeometry {
         std::string residue_class;

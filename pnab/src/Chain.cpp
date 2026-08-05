@@ -6,10 +6,28 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <openbabel/plugin.h>
 
 using namespace std;
 using namespace PNAB;
 using namespace OpenBabel;
+
+// Native MSVC can expose a separate inline typed plugin map in bind.pyd.
+// Use the generic registry plus dynamic_cast on Windows; do not use reinterpret_cast.
+OpenBabel::OBForceField* PNAB::findForceField(const std::string& name) {
+#ifdef _WIN32
+    OpenBabel::OBPlugin* plugin =
+        OpenBabel::OBPlugin::GetPlugin("forcefields", name.c_str());
+
+    if (!plugin) {
+        return nullptr;
+    }
+
+    return dynamic_cast<OpenBabel::OBForceField*>(plugin);
+#else
+    return OpenBabel::OBForceField::FindForceField(name);
+#endif
+}
 
 Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> strand, std::string ff_type,
              std::array<unsigned, 2> &range, bool hexad, std::vector<bool> build_strand, std::vector<bool> strand_orientation,
@@ -26,7 +44,7 @@ Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> str
     chain_length_ = static_cast<unsigned>(strand.size());
 
     // Get the openbabel force field
-    pFF_ = OBForceField::FindForceField(ff_type_);
+    pFF_ = PNAB::findForceField(ff_type_);
     // Make sure we have a valid pointer
     if (!pFF_) {
         throw std::runtime_error("Cannot find force field.");

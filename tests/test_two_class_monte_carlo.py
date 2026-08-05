@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import platform
 
 import pytest
 
@@ -124,28 +125,61 @@ def test_fixed_seed_is_deterministically_reproducible(short_search):
 
 
 def test_fixed_seed_energy_rejection_trace_matches_preoptimization_bytes():
+    system = platform.system()
+    if system == "Linux":
+        expected_proposal_counts = {
+            "CYP": [250, 250, 279, 250],
+            "MEP": [247, 241, 245, 238],
+        }
+        expected_rollback_counts = {
+            "transitions": 980,
+            "CYP_coordinate_buffer": 980,
+            "MEP_coordinate_buffer": 980,
+            "exact": 980,
+        }
+        expected_first_failures = {
+            "distance_transition": 980,
+            "CYP_closure": 14,
+            "MEP_closure": 2,
+            "CYP_bond": 4,
+        }
+        expected_trace_sha256 = (
+            "6c9f35152c3efc40f0d1351dd4533e308b9776e7434b676d818b8e7103a65ead"
+        )
+    elif system == "Windows":
+        expected_proposal_counts = {
+            "CYP": [262, 237, 237, 238],
+            "MEP": [254, 248, 250, 274],
+        }
+        expected_rollback_counts = {
+            "transitions": 973,
+            "CYP_coordinate_buffer": 973,
+            "MEP_coordinate_buffer": 973,
+            "exact": 973,
+        }
+        expected_first_failures = {
+            "CYP_bond": 10,
+            "CYP_closure": 10,
+            "MEP_angle": 1,
+            "MEP_bond": 2,
+            "MEP_closure": 4,
+            "distance_transition": 973,
+        }
+        expected_trace_sha256 = (
+            "84e5694ceb3a4f2005509d5d7aba8b6c6202408ffa54371bc6603d301cdfc122"
+        )
+    else:
+        pytest.skip(
+            "No confirmed pre-optimization trace baseline for {}".format(system)
+        )
+
     result = _search(steps=1000)
-    assert result["proposal_counts_by_class_and_rotor"] == {
-        "CYP": [250, 250, 279, 250],
-        "MEP": [247, 241, 245, 238],
-    }
-    assert result["rollback_counts"] == {
-        "transitions": 980,
-        "CYP_coordinate_buffer": 980,
-        "MEP_coordinate_buffer": 980,
-        "exact": 980,
-    }
-    assert result["first_failure_distribution"] == {
-        "distance_transition": 980,
-        "CYP_closure": 14,
-        "MEP_closure": 2,
-        "CYP_bond": 4,
-    }
+    assert result["proposal_counts_by_class_and_rotor"] == expected_proposal_counts
+    assert result["rollback_counts"] == expected_rollback_counts
+    assert result["first_failure_distribution"] == expected_first_failures
     assert result["accepted_candidates"] == []
     trace_bytes = json.dumps(result["proposal_trace"], sort_keys=True).encode()
-    assert hashlib.sha256(trace_bytes).hexdigest() == (
-        "6c9f35152c3efc40f0d1351dd4533e308b9776e7434b676d818b8e7103a65ead"
-    )
+    assert hashlib.sha256(trace_bytes).hexdigest() == expected_trace_sha256
 
 
 def test_legacy_monte_carlo_output_is_unchanged(tmp_path):

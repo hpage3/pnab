@@ -905,7 +905,7 @@ std::vector <std::piecewise_linear_distribution<double>> ConformationSearch::Wei
                 constraints.AddIgnore(a->GetIdx());
         }
         // Setup force field
-        OBForceField *pFF = OBForceField::FindForceField(runtime_params_.ff_type);
+        OBForceField *pFF = PNAB::findForceField(runtime_params_.ff_type);
         if (!pFF) {
             throw std::runtime_error("Cannot find force field.");
         }

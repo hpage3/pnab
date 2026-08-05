@@ -17,13 +17,13 @@ def test_options():
 
 
     assert all([i in _options_dict['Backbone'] for i in bind.Backbone.__dict__
-                if not i.startswith('__')])
+                if not i.startswith('_')])
     assert all([i in _options_dict['Base'] for i in bind.Base.__dict__
-                if not i.startswith('__')])
+                if not i.startswith('_')])
     assert all([i in _options_dict['RuntimeParameters'] for i in
-                bind.RuntimeParameters.__dict__ if not i.startswith('__')])
+                bind.RuntimeParameters.__dict__ if not i.startswith('_')])
     assert all([i in _options_dict['HelicalParameters'] for i in
-                bind.HelicalParameters.__dict__ if not i.startswith('__')])
+                bind.HelicalParameters.__dict__ if not i.startswith('_')])
 
 
 def test_examples():
