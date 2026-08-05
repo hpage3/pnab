@@ -9,3 +9,15 @@ __pycache__/
 pnab/data/5methylcytosine_aligned.pdb
 pnab/data/P_aligned.pdb
 pnab/data/Z_aligned.pdb
+
+# Native Windows build artifacts
+/build-win64/
+/build-win64.log
+
+# Generated benchmark outputs
+/benchmark_results/
+
+# Test-generated runtime artifacts
+/tests/*.pdb
+/tests/*prefix.yaml
+/tests/*results.csv
