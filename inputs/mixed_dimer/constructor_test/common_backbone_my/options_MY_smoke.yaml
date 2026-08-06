@@ -1,0 +1,73 @@
+Backbone:
+  file_path: common_backbone.pdb
+  interconnects:
+  - 19
+  - 1
+  linker:
+  - 4
+  - 6
+  fixed_bonds:
+  - - 7
+    - 9
+
+Base 1:
+  file_path: M_base.pdb
+  linker:
+  - 2
+  - 1
+  code: MEP
+  name: M
+  pair_name: Y
+  align: false
+
+Base 2:
+  file_path: Y_base.pdb
+  linker:
+  - 2
+  - 1
+  code: CYP
+  name: Y
+  pair_name: M
+  align: false
+
+HelicalParameters:
+  is_helical: true
+  h_rise:
+  - 3.4
+  - 3.4
+  - 1
+  h_twist:
+  - 30.0
+  - 30.0
+  - 1
+
+RuntimeParameters:
+  strand: MY
+  build_strand:
+  - true
+  - false
+  - false
+  - false
+  - false
+  - false
+  strand_orientation:
+  - true
+  - false
+  - false
+  - false
+  - false
+  - false
+  is_hexad: false
+  pair_A_U: false
+  ff_type: MMFF94
+  search_algorithm: systematic search
+  num_steps: 1
+  num_candidates: 1
+  seed: 0
+  max_distance: 0.1
+  energy_filter:
+  - 1.0
+  - 3.0
+  - 6.0
+  - 100.0
+  - 1000.0

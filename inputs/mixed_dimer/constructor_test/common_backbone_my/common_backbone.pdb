@@ -1,0 +1,37 @@
+REMARK 900 DIAGNOSTIC ONLY - NOT A PRODUCTION PNAB INPUT
+REMARK 901 SOURCE C:\Users\hpage3\research\mixed_dimer\source_inputs\ANT46_20260803\ANT 46 tMD.pdb
+REMARK 902 SOURCE_SHA256 096DD900FD1719BC9A5C7AFB0A7A5092C3461141AE8A7D347539C136D3010C46
+REMARK 903 LOCAL_TO_SOURCE 1:N2 2:H46 3:H47 4:C3 5:H48 6:C4 7:C1 8:O24 9:N9 10:H54
+REMARK 903 LOCAL_TO_SOURCE 11:C10 12:H55 13:C11 14:H56 15:H57 17:C7 18:O8 19:N26 20:H65
+REMARK 904 LOCAL 16:HCS GENERATED; C11-C12 SOURCE-BOND DIRECTION; C-H LENGTH 1.090 ANGSTROM
+REMARK 905 LINKER RETAINED_LOCAL_4_C3 SACRIFICIAL_LOCAL_6_C4
+REMARK 906 INTERCONNECT RETAINED_LOCAL_1_N2 SACRIFICIAL_LOCAL_19_N26
+ATOM      1  N2  BBK A   1       2.689  -2.959  -3.809  1.00  0.00           N  
+ATOM      2 HN21 BBK A   1       3.233  -3.184  -4.642  1.00  0.00           H  
+ATOM      3 HN22 BBK A   1       1.878  -3.576  -3.860  1.00  0.00           H  
+ATOM      4  C3  BBK A   1       3.457  -3.274  -2.635  1.00  0.00           C  
+ATOM      5  HC3 BBK A   1       3.706  -4.359  -2.635  1.00  0.00           H  
+ATOM      6  C4V BBK A   1       4.743  -2.458  -2.635  1.00  0.00           C  
+ATOM      7  C1  BBK A   1       2.651  -2.942  -1.404  1.00  0.00           C  
+ATOM      8  O24 BBK A   1       3.119  -3.133  -0.306  1.00  0.00           O  
+ATOM      9  N9  BBK A   1       1.391  -2.424  -1.529  1.00  0.00           N  
+ATOM     10  HN9 BBK A   1       0.999  -2.263  -2.449  1.00  0.00           H  
+ATOM     11 C10  BBK A   1       0.616  -2.104  -0.346  1.00  0.00           C  
+ATOM     12 HC10 BBK A   1      -0.374  -1.697  -0.649  1.00  0.00           H  
+ATOM     13 C11  BBK A   1       0.416  -3.366   0.484  1.00  0.00           C  
+ATOM     14 HC11 BBK A   1       0.912  -4.224  -0.021  1.00  0.00           H  
+ATOM     15 HC12 BBK A   1       0.861  -3.220   1.494  1.00  0.00           H  
+ATOM     16 HCS  BBK A   1      -0.651  -3.570   0.584  1.00  0.00           H  
+ATOM     17  C7  BBK A   1       1.353  -1.075   0.475  1.00  0.00           C  
+ATOM     18  O8  BBK A   1       0.874  -0.671   1.508  1.00  0.00           O  
+ATOM     19 N26V BBK A   1       2.564  -0.598   0.049  1.00  0.00           N  
+ATOM     20 HN26 BBK A   1       2.965  -0.936  -0.816  1.00  0.00           H  
+CONECT    1    2    3    4
+CONECT    4    1    5    6    7
+CONECT    7    4    8    8    9
+CONECT    9    7   10   11
+CONECT   11    9   12   13   17
+CONECT   13   11   14   15   16
+CONECT   17   11   18   18   19
+CONECT   19   17   20
+END

@@ -1,0 +1,34 @@
+REMARK 900 DIAGNOSTIC ONLY - CYANURATE-BEARING BASE FRAGMENT
+REMARK 901 SOURCE C:\Users\hpage3\research\mixed_dimer\source_inputs\ANT46_20260803\ANT 46 tMD.pdb
+REMARK 902 SOURCE_SHA256 096DD900FD1719BC9A5C7AFB0A7A5092C3461141AE8A7D347539C136D3010C46
+REMARK 903 LOCAL_TO_SOURCE 1:C27 2:C28 3:H67 4:H68 5:C29 6:H69 7:H70 8:N30
+REMARK 903 LOCAL_TO_SOURCE 9:C37 10:N38 11:H76 12:C39 13:N40 14:H77 15:C41 16:O42 17:O43 18:O44
+REMARK 905 LINKER RETAINED_LOCAL_2_C28 SACRIFICIAL_LOCAL_1_C27
+HETATM    1 C27V CYP A   1       3.271   0.391   0.838  1.00  0.00           C  
+HETATM    2 C28  CYP A   1       2.411   1.640   0.976  1.00  0.00           C  
+HETATM    3 H281 CYP A   1       1.449   1.489   0.437  1.00  0.00           H  
+HETATM    4 H282 CYP A   1       2.207   1.833   2.053  1.00  0.00           H  
+HETATM    5 C29  CYP A   1       3.145   2.832   0.377  1.00  0.00           C  
+HETATM    6 H291 CYP A   1       4.107   2.984   0.916  1.00  0.00           H  
+HETATM    7 H292 CYP A   1       3.349   2.639  -0.700  1.00  0.00           H  
+HETATM    8 N30  CYP A   1       2.326   4.021   0.508  1.00  0.00           N  
+HETATM    9 C37  CYP A   1       2.833   5.196   0.020  1.00  0.00           C  
+HETATM   10 N38  CYP A   1       2.103   6.349   0.116  1.00  0.00           N  
+HETATM   11 HN38 CYP A   1       2.514   7.195  -0.257  1.00  0.00           H  
+HETATM   12 C39  CYP A   1       0.859   6.446   0.679  1.00  0.00           C  
+HETATM   13 N40  CYP A   1       0.289   4.973   1.261  1.00  0.00           N  
+HETATM   14 HN40 CYP A   1      -0.618   4.896   1.703  1.00  0.00           H  
+HETATM   15 C41  CYP A   1       1.104   3.884   1.111  1.00  0.00           C  
+HETATM   16 O42  CYP A   1       3.925   5.213  -0.497  1.00  0.00           O  
+HETATM   17 O43  CYP A   1       0.746   2.802   1.510  1.00  0.00           O  
+HETATM   18 O44  CYP A   1       0.236   7.479   0.751  1.00  0.00           O  
+CONECT    1    2
+CONECT    2    1    3    4    5
+CONECT    5    2    6    7    8
+CONECT    8    5    9   15
+CONECT    9    8   10   16   16
+CONECT   10    9   11   12
+CONECT   12   10   13   18   18
+CONECT   13   12   14   15
+CONECT   15    8   13   17   17
+END
