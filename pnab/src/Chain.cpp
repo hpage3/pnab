@@ -14,6 +14,143 @@ using namespace PNAB;
 using namespace OpenBabel;
 
 namespace {
+struct LocalAttachmentFrame {
+    vector3 origin;
+    vector3 x;
+    vector3 y;
+    vector3 z;
+};
+
+LocalAttachmentFrame attachmentFrame(BaseUnit &unit, OBMol &molecule) {
+    const auto base_range = unit.getBaseIndexRange();
+    OBAtom *backbone_linker = molecule.GetAtom(static_cast<int>(unit.getBaseConnectIndex()));
+    OBAtom *base_linker = nullptr;
+    FOR_NBORS_OF_ATOM(neighbor, backbone_linker) {
+        if (neighbor->GetIdx() >= base_range[0] && neighbor->GetIdx() <= base_range[1]) {
+            if (base_linker)
+                throw runtime_error("Class-relative frame has multiple base atoms bonded to the backbone linker");
+            base_linker = &*neighbor;
+        }
+    }
+    if (!base_linker)
+        throw runtime_error("Class-relative frame cannot find the base atom bonded to the backbone linker");
+
+    vector<OBAtom *> candidates;
+    FOR_NBORS_OF_ATOM(neighbor, base_linker) {
+        if (neighbor->GetIdx() >= base_range[0] && neighbor->GetIdx() <= base_range[1])
+            candidates.push_back(&*neighbor);
+    }
+    sort(candidates.begin(), candidates.end(), [](OBAtom *left, OBAtom *right) {
+        const bool left_heavy = left->GetAtomicNum() != 1;
+        const bool right_heavy = right->GetAtomicNum() != 1;
+        return left_heavy != right_heavy ? left_heavy : left->GetIdx() < right->GetIdx();
+    });
+
+    LocalAttachmentFrame frame;
+    frame.origin = backbone_linker->GetVector();
+    frame.x = base_linker->GetVector() - frame.origin;
+    const double epsilon = 1.0e-10;
+    if (!(frame.x.length() > epsilon))
+        throw runtime_error("Class-relative frame has a zero-length backbone-to-base linker axis");
+    frame.x /= frame.x.length();
+
+    bool found_secondary = false;
+    for (OBAtom *candidate : candidates) {
+        vector3 secondary = candidate->GetVector() - base_linker->GetVector();
+        secondary -= OpenBabel::dot(secondary, frame.x) * frame.x;
+        if (secondary.length() > epsilon) {
+            frame.y = secondary / secondary.length();
+            found_secondary = true;
+            break;
+        }
+    }
+    if (!found_secondary)
+        throw runtime_error("Class-relative frame has no non-collinear base neighbor for its secondary axis");
+    frame.z = OpenBabel::cross(frame.x, frame.y);
+    if (!(frame.z.length() > epsilon))
+        throw runtime_error("Class-relative frame is degenerate");
+    frame.z /= frame.z.length();
+    // Recompute y so accumulated roundoff cannot change the right-handed convention.
+    frame.y = OpenBabel::cross(frame.z, frame.x);
+    frame.y /= frame.y.length();
+    return frame;
+}
+
+bool sameAttachmentFrame(const LocalAttachmentFrame &left, const LocalAttachmentFrame &right) {
+    return (left.origin - right.origin).length() < 1.0e-12 &&
+           (left.x - right.x).length() < 1.0e-12 &&
+           (left.y - right.y).length() < 1.0e-12 &&
+           (left.z - right.z).length() < 1.0e-12;
+}
+
+void alignBaseToFrame(BaseUnit &unit, OBMol &molecule,
+                      const LocalAttachmentFrame &source,
+                      const LocalAttachmentFrame &target) {
+    if (sameAttachmentFrame(source, target))
+        return;
+    const auto base_range = unit.getBaseIndexRange();
+    for (size_t index = base_range[0]; index <= base_range[1]; ++index) {
+        OBAtom *atom = molecule.GetAtom(static_cast<int>(index));
+        vector3 displacement = atom->GetVector() - source.origin;
+        vector3 transformed = target.origin +
+            OpenBabel::dot(displacement, source.x) * target.x +
+            OpenBabel::dot(displacement, source.y) * target.y +
+            OpenBabel::dot(displacement, source.z) * target.z;
+        atom->SetVector(transformed);
+    }
+}
+
+double vectorAngleDegrees(const vector3 &left, const vector3 &right) {
+    const double denominator = left.length() * right.length();
+    if (!(denominator > 1.0e-12))
+        return numeric_limits<double>::quiet_NaN();
+    const double cosine = max(-1.0, min(1.0, OpenBabel::dot(left, right) / denominator));
+    return acos(cosine) / DEG_TO_RAD;
+}
+
+vector<OBAtom *> orderedNonSeamNeighbors(OBAtom *endpoint, OBAtom *other_endpoint) {
+    vector<OBAtom *> neighbors;
+    FOR_NBORS_OF_ATOM(neighbor, endpoint) {
+        if (neighbor->GetIdx() != other_endpoint->GetIdx())
+            neighbors.push_back(&*neighbor);
+    }
+    sort(neighbors.begin(), neighbors.end(), [](OBAtom *left, OBAtom *right) {
+        const bool left_heavy = left->GetAtomicNum() != 1;
+        const bool right_heavy = right->GetAtomicNum() != 1;
+        return left_heavy != right_heavy ? left_heavy : left->GetIdx() < right->GetIdx();
+    });
+    return neighbors;
+}
+
+bool endpointDiagnosticFrame(OBAtom *endpoint, OBAtom *other_endpoint,
+                             const vector<OBAtom *> &neighbors, bool departure,
+                             LocalAttachmentFrame &frame) {
+    if (neighbors.empty())
+        return false;
+    frame.origin = endpoint->GetVector();
+    frame.x = departure ? neighbors[0]->GetVector() - frame.origin
+                        : frame.origin - neighbors[0]->GetVector();
+    if (!(frame.x.length() > 1.0e-10))
+        return false;
+    frame.x /= frame.x.length();
+    vector<vector3> secondary_candidates;
+    secondary_candidates.push_back(other_endpoint->GetVector() - frame.origin);
+    for (size_t index = 1; index < neighbors.size(); ++index)
+        secondary_candidates.push_back(neighbors[index]->GetVector() - frame.origin);
+    for (vector3 secondary : secondary_candidates) {
+        secondary -= OpenBabel::dot(secondary, frame.x) * frame.x;
+        if (secondary.length() > 1.0e-10) {
+            frame.y = secondary / secondary.length();
+            frame.z = OpenBabel::cross(frame.x, frame.y);
+            frame.z /= frame.z.length();
+            frame.y = OpenBabel::cross(frame.z, frame.x);
+            frame.y /= frame.y.length();
+            return true;
+        }
+    }
+    return false;
+}
+
 string trimAtomName(string value) {
     const auto first = value.find_first_not_of(" \t\r\n");
     if (first == string::npos)
@@ -396,8 +533,10 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
         diagnostics->angle_evaluations++;
         diagnostics->angle_energy_seconds +=
             chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
-        if (conf_data.angleE < diagnostics->minimum_angle_energy)
+        if (conf_data.angleE < diagnostics->minimum_angle_energy) {
             captureAngleEnergyTerms(*current_mol, conf_data.angleE, energy_filter[1], *diagnostics);
+            captureSeamOrientationDiagnostics(*diagnostics);
+        }
         diagnostics->minimum_angle_energy = min(diagnostics->minimum_angle_energy, conf_data.angleE);
     }
 
@@ -590,6 +729,86 @@ void Chain::captureAngleEnergyTerms(OBMol &molecule, double aggregate_energy,
     pFF_->SetLogFile(&cerr);
 }
 
+void Chain::captureSeamOrientationDiagnostics(SearchDiagnostics &diagnostics) {
+    SeamOrientationDiagnostic result;
+    const vector<unsigned> *seam_indices = nullptr;
+    for (size_t class_index = 0; class_index < class_bond_atoms_.size(); ++class_index) {
+        if (class_seam_available_[class_index] && class_bond_atoms_[class_index].size() == 2) {
+            seam_indices = &class_bond_atoms_[class_index];
+            break;
+        }
+    }
+    if (!seam_indices) {
+        result.reason = "no representative periodic seam is available";
+        diagnostics.seam_orientation = result;
+        return;
+    }
+
+    OBAtom *retained = combined_chain_.GetAtom((*seam_indices)[0]);
+    OBAtom *duplicate_side = combined_chain_.GetAtom((*seam_indices)[1]);
+    if (!retained || !duplicate_side) {
+        result.reason = "representative periodic seam atom is unavailable";
+        diagnostics.seam_orientation = result;
+        return;
+    }
+    result.available = true;
+    result.seam_atom_indices = {{retained->GetIdx(), duplicate_side->GetIdx()}};
+    result.seam_bond_length = (retained->GetVector() - duplicate_side->GetVector()).length();
+    vector<OBAtom *> retained_neighbors = orderedNonSeamNeighbors(retained, duplicate_side);
+    vector<OBAtom *> duplicate_neighbors = orderedNonSeamNeighbors(duplicate_side, retained);
+    for (OBAtom *neighbor : retained_neighbors) {
+        result.adjacent_angle_atom_indices.push_back(
+            {{neighbor->GetIdx(), retained->GetIdx(), duplicate_side->GetIdx()}});
+        result.adjacent_angles_degrees.push_back(
+            combined_chain_.GetAngle(neighbor, retained, duplicate_side));
+        result.adjacent_outer_bond_lengths.push_back(
+            (neighbor->GetVector() - retained->GetVector()).length());
+    }
+    for (OBAtom *neighbor : duplicate_neighbors) {
+        result.adjacent_angle_atom_indices.push_back(
+            {{retained->GetIdx(), duplicate_side->GetIdx(), neighbor->GetIdx()}});
+        result.adjacent_angles_degrees.push_back(
+            combined_chain_.GetAngle(retained, duplicate_side, neighbor));
+        result.adjacent_outer_bond_lengths.push_back(
+            (duplicate_side->GetVector() - neighbor->GetVector()).length());
+    }
+
+    if (!retained_neighbors.empty() && !duplicate_neighbors.empty()) {
+        const vector3 retained_tangent = retained->GetVector() - retained_neighbors[0]->GetVector();
+        const vector3 duplicate_tangent = duplicate_neighbors[0]->GetVector() - duplicate_side->GetVector();
+        result.endpoint_bond_vector_mismatch_degrees =
+            vectorAngleDegrees(retained_tangent, duplicate_tangent);
+        result.endpoint_vectors_available = isfinite(result.endpoint_bond_vector_mismatch_degrees);
+    }
+
+    LocalAttachmentFrame retained_frame, duplicate_frame;
+    if (endpointDiagnosticFrame(retained, duplicate_side, retained_neighbors, false, retained_frame) &&
+        endpointDiagnosticFrame(duplicate_side, retained, duplicate_neighbors, true, duplicate_frame)) {
+        const double normal_dot = max(-1.0, min(1.0,
+            OpenBabel::dot(retained_frame.z, duplicate_frame.z)));
+        result.plane_normal_mismatch_degrees = acos(abs(normal_dot)) / DEG_TO_RAD;
+        result.plane_normals_available = true;
+        const double trace = OpenBabel::dot(retained_frame.x, duplicate_frame.x) +
+                             OpenBabel::dot(retained_frame.y, duplicate_frame.y) +
+                             OpenBabel::dot(retained_frame.z, duplicate_frame.z);
+        result.linker_frame_rotation_mismatch_degrees =
+            acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0))) / DEG_TO_RAD;
+        result.linker_frames_available = true;
+        const vector3 relative_x(OpenBabel::dot(duplicate_frame.x, retained_frame.x),
+                                 OpenBabel::dot(duplicate_frame.x, retained_frame.y),
+                                 OpenBabel::dot(duplicate_frame.x, retained_frame.z));
+        const vector3 relative_y(OpenBabel::dot(duplicate_frame.y, retained_frame.x),
+                                 OpenBabel::dot(duplicate_frame.y, retained_frame.y),
+                                 OpenBabel::dot(duplicate_frame.y, retained_frame.z));
+        const vector3 relative_z(OpenBabel::dot(duplicate_frame.z, retained_frame.x),
+                                 OpenBabel::dot(duplicate_frame.z, retained_frame.y),
+                                 OpenBabel::dot(duplicate_frame.z, retained_frame.z));
+        result.relative_frame_determinant = OpenBabel::dot(
+            relative_x, OpenBabel::cross(relative_y, relative_z));
+    }
+    diagnostics.seam_orientation = result;
+}
+
 void Chain::setupChain(std::vector<PNAB::Base> &strand, OpenBabel::OBMol &chain, std::vector<unsigned> &new_bond_ids,
                        std::vector<unsigned> &deleted_atoms_ids, std::vector<unsigned> &num_base_unit_atoms,
                        std::vector<unsigned> &bb_start_index, std::vector<double *> &base_coords_vec,
@@ -614,7 +833,10 @@ void Chain::setupChain(std::vector<PNAB::Base> &strand, OpenBabel::OBMol &chain,
     vector<OBMol> bu_A_mol;
     vector<array<size_t, 2>> bu_linkers_vec;
     vector<vector<vector<unsigned>>> base_fixed_bonds;
-    for (auto v : bu_A) {
+    OBMol reference_molecule = bu_A.front().getMol();
+    LocalAttachmentFrame reference_frame = attachmentFrame(bu_A.front(), reference_molecule);
+    for (size_t unit_index = 0; unit_index < bu_A.size(); ++unit_index) {
+        BaseUnit &v = bu_A[unit_index];
         // We want a list of linkers for deletion
         bu_linkers_vec.emplace_back(v.getBackboneLinkers());
 
@@ -624,6 +846,10 @@ void Chain::setupChain(std::vector<PNAB::Base> &strand, OpenBabel::OBMol &chain,
 
         // We want some information from each of the molecules, specifically the size
         auto mol = v.getMol();
+        if (unit_index != 0) {
+            LocalAttachmentFrame source_frame = attachmentFrame(v, mol);
+            alignBaseToFrame(v, mol, source_frame, reference_frame);
+        }
         num_base_unit_atoms.emplace_back(mol.NumAtoms());
         bu_A_mol.emplace_back(mol);
         auto *xyz = new double[num_base_unit_atoms.back() * 3];

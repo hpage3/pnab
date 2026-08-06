@@ -108,6 +108,23 @@ namespace PNAB {
         std::string structural_location = "periodic_interconnect";
     };
 
+    struct SeamOrientationDiagnostic {
+        bool available = false;
+        std::string reason;
+        std::array<unsigned, 2> seam_atom_indices{{0, 0}};
+        double seam_bond_length = std::numeric_limits<double>::quiet_NaN();
+        std::vector<std::array<unsigned, 3>> adjacent_angle_atom_indices;
+        std::vector<double> adjacent_angles_degrees;
+        std::vector<double> adjacent_outer_bond_lengths;
+        bool endpoint_vectors_available = false;
+        double endpoint_bond_vector_mismatch_degrees = std::numeric_limits<double>::quiet_NaN();
+        bool plane_normals_available = false;
+        double plane_normal_mismatch_degrees = std::numeric_limits<double>::quiet_NaN();
+        bool linker_frames_available = false;
+        double linker_frame_rotation_mismatch_degrees = std::numeric_limits<double>::quiet_NaN();
+        double relative_frame_determinant = std::numeric_limits<double>::quiet_NaN();
+    };
+
     /**
      * @brief Optional observational counters and timings for conformational searches.
      *
@@ -165,6 +182,7 @@ namespace PNAB {
         double angle_terms_sum = std::numeric_limits<double>::quiet_NaN();
         double angle_terms_aggregate_threshold = std::numeric_limits<double>::quiet_NaN();
         std::vector<AngleEnergyTermDiagnostic> angle_energy_terms;
+        SeamOrientationDiagnostic seam_orientation;
 
         std::uint64_t mc_attempted_transitions = 0;
         std::uint64_t mc_final_distance_gate_passed = 0;

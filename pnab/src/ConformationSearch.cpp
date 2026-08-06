@@ -1289,6 +1289,42 @@ void ConformationSearch::writeDiagnostics() {
     }
     stream << "]}";
 
+    const auto &seam = diagnostics_.seam_orientation;
+    stream << ",\"periodic_seam_orientation\":{";
+    stream << "\"capture_policy\":\"minimum_angle_energy_evaluated_structure\"";
+    stream << ",\"observational_only\":true";
+    stream << ",\"available\":" << (seam.available ? "true" : "false");
+    stream << ",\"reason\":\"" << jsonEscape(seam.reason) << "\"";
+    stream << ",\"seam_atom_indices\":[" << seam.seam_atom_indices[0] << ","
+           << seam.seam_atom_indices[1] << "]";
+    stream << ",\"seam_bond_length_angstrom\":"; jsonNumber(stream, seam.seam_bond_length);
+    stream << ",\"endpoint_bond_vector_mismatch_degrees\":";
+    jsonNumber(stream, seam.endpoint_bond_vector_mismatch_degrees);
+    stream << ",\"endpoint_vectors_available\":"
+           << (seam.endpoint_vectors_available ? "true" : "false");
+    stream << ",\"linker_frame_rotation_mismatch_degrees\":";
+    jsonNumber(stream, seam.linker_frame_rotation_mismatch_degrees);
+    stream << ",\"linker_frames_available\":"
+           << (seam.linker_frames_available ? "true" : "false");
+    stream << ",\"relative_frame_determinant\":";
+    jsonNumber(stream, seam.relative_frame_determinant);
+    stream << ",\"plane_normal_mismatch_degrees\":";
+    jsonNumber(stream, seam.plane_normal_mismatch_degrees);
+    stream << ",\"plane_normals_available\":"
+           << (seam.plane_normals_available ? "true" : "false");
+    stream << ",\"adjacent_angles\":[";
+    for (size_t index = 0; index < seam.adjacent_angles_degrees.size(); ++index) {
+        if (index) stream << ",";
+        const auto &atoms = seam.adjacent_angle_atom_indices[index];
+        stream << "{\"atom_indices\":[" << atoms[0] << "," << atoms[1] << "," << atoms[2]
+               << "],\"degrees\":";
+        jsonNumber(stream, seam.adjacent_angles_degrees[index]);
+        stream << ",\"outer_bond_length_angstrom\":";
+        jsonNumber(stream, seam.adjacent_outer_bond_lengths[index]);
+        stream << "}";
+    }
+    stream << "]}";
+
     stream << ",\"monte_carlo\":{";
     stream << "\"attempted_transitions\":" << diagnostics_.mc_attempted_transitions;
     stream << ",\"transitions_accepted_by_distance_rule\":" << diagnostics_.distance_transition_accepted;

@@ -249,6 +249,9 @@ namespace PNAB {
                                      double aggregate_threshold,
                                      PNAB::SearchDiagnostics &diagnostics);
 
+        /** Capture observational endpoint-orientation geometry for the representative seam. */
+        void captureSeamOrientationDiagnostics(PNAB::SearchDiagnostics &diagnostics);
+
         /**
         * @brief Creates the molecule for each strand in the system
         *
