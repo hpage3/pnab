@@ -81,6 +81,33 @@ namespace PNAB {
         double maximum_weight = -std::numeric_limits<double>::infinity();
     };
 
+    struct AngleTermAtomDiagnostic {
+        unsigned atom_index = 0;
+        std::string atom_name;
+        std::string residue_name;
+        int residue_number = 0;
+        std::string chain_identifier;
+        std::string source_molecule;
+        unsigned source_atom_index = 0;
+        std::string source_atom_name;
+        std::string source_unit;
+    };
+
+    struct AngleEnergyTermDiagnostic {
+        std::uint64_t term_index = 0;
+        std::string stable_identifier;
+        std::array<AngleTermAtomDiagnostic, 3> atoms;
+        std::array<int, 3> mmff94_atom_types{{0, 0, 0}};
+        int mmff94_angle_class = 0;
+        double measured_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        double reference_angle_degrees = std::numeric_limits<double>::quiet_NaN();
+        double force_constant = std::numeric_limits<double>::quiet_NaN();
+        double energy_contribution = std::numeric_limits<double>::quiet_NaN();
+        bool per_term_condition_exists = false;
+        bool involves_recognition_unit = false;
+        std::string structural_location = "periodic_interconnect";
+    };
+
     /**
      * @brief Optional observational counters and timings for conformational searches.
      *
@@ -133,6 +160,11 @@ namespace PNAB {
         double minimum_torsion_energy = std::numeric_limits<double>::infinity();
         double minimum_vdw_energy = std::numeric_limits<double>::infinity();
         double minimum_total_energy = std::numeric_limits<double>::infinity();
+
+        double angle_terms_aggregate_energy = std::numeric_limits<double>::quiet_NaN();
+        double angle_terms_sum = std::numeric_limits<double>::quiet_NaN();
+        double angle_terms_aggregate_threshold = std::numeric_limits<double>::quiet_NaN();
+        std::vector<AngleEnergyTermDiagnostic> angle_energy_terms;
 
         std::uint64_t mc_attempted_transitions = 0;
         std::uint64_t mc_final_distance_gate_passed = 0;

@@ -4,10 +4,41 @@
 
 #include "Containers.h"
 #include <openbabel/math/align.h>
+#include <openbabel/generic.h>
+#include <openbabel/obiter.h>
 
 using namespace std;
 using namespace PNAB;
 using namespace OpenBabel;
+
+namespace {
+string trimSourceAtomName(string value) {
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == string::npos)
+        return "";
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
+
+void addSourceProvenance(OBMol &molecule, const string &source_file, const string &source_unit) {
+    FOR_ATOMS_OF_MOL(atom, molecule) {
+        OBResidue *residue = atom->GetResidue();
+        const string atom_name = residue ? trimSourceAtomName(residue->GetAtomID(&*atom)) : "";
+        const vector<pair<string, string>> fields{
+            {"pnab_source_molecule", source_file},
+            {"pnab_source_unit", source_unit},
+            {"pnab_source_atom_index", to_string(atom->GetIdx())},
+            {"pnab_source_atom_name", atom_name}
+        };
+        for (const auto &field : fields) {
+            OBPairData data;
+            data.SetAttribute(field.first);
+            data.SetValue(field.second);
+            atom->CloneData(&data);
+        }
+    }
+}
+}
 
 void HelicalParameters::computeHelicalParameters() {
     if (!is_helical) {
@@ -273,6 +304,7 @@ Backbone::Backbone(std::string file_path, std::array<unsigned, 2> interconnects,
     this->interconnects = interconnects;
     this->linker = linker;
     this->fixed_bonds = fixed_bonds;
+    this->file_path = file_path;
 
     // Read backbone file
     OBConversion conv(file_path);
@@ -287,6 +319,7 @@ Backbone::Backbone(std::string file_path, std::array<unsigned, 2> interconnects,
         throw std::runtime_error("Backbone: There was an error reading file for backbone: " + file_path);
         
     }
+    addSourceProvenance(backbone, file_path, "common_backbone");
 
     // Basic validation of the indices
     validate();
@@ -361,6 +394,7 @@ Base::Base(std::string nameT, std::string codeT, std::string file_path, std::arr
     }
 
     base = OBMol(molT);
+    addSourceProvenance(base, file_path, codeT);
     vector_atom_deleted = false;
     pair_name = pairT;
 

@@ -6,11 +6,29 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <sstream>
 #include <openbabel/plugin.h>
 
 using namespace std;
 using namespace PNAB;
 using namespace OpenBabel;
+
+namespace {
+string trimAtomName(string value) {
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == string::npos)
+        return "";
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
+
+string sourceValue(OBAtom *atom, const char *attribute) {
+    if (!atom)
+        return "";
+    auto *data = dynamic_cast<OBPairData *>(atom->GetData(attribute));
+    return data ? data->GetValue() : "";
+}
+}
 
 // Native MSVC can expose a separate inline typed plugin map in bind.pyd.
 // Use the generic registry plus dynamic_cast on Windows; do not use reinterpret_cast.
@@ -40,6 +58,14 @@ Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> str
     strand_orientation_ = strand_orientation;
     hexad_ = hexad;
     ff_type_ = ff_type;
+    backbone_source_file_ = backbone.file_path;
+    OBMol source_backbone = backbone.backbone;
+    FOR_ATOMS_OF_MOL(atom, source_backbone) {
+        OBResidue *residue = atom->GetResidue();
+        const string atom_name = residue ? trimAtomName(residue->GetAtomID(&*atom)) : "";
+        if (!atom_name.empty())
+            backbone_source_atom_indices_[atom_name] = atom->GetIdx();
+    }
     monomer_bb_index_range_ = range;
     chain_length_ = static_cast<unsigned>(strand.size());
 
@@ -77,6 +103,15 @@ Chain::Chain(Bases bases, const Backbone &backbone, std::vector<std::string> str
                        v_base_coords_vec_[i], v_fixed_bonds[i], backbone, i);
             std::sort(v_deleted_atoms_ids_[i].begin(), v_deleted_atoms_ids_[i].end());
             setupFFConstraints(v_chain_[i], v_new_bond_ids_[i], v_fixed_bonds[i], offset, i);
+            FOR_ATOMS_OF_MOL(atom, v_chain_[i]) {
+                atom->DeleteData("pnab_source_molecule");
+                atom->DeleteData("pnab_source_unit");
+                atom->DeleteData("pnab_source_atom_index");
+                atom->DeleteData("pnab_source_atom_name");
+                atom->DeleteData("pnab_constructed_residue");
+                atom->DeleteData("pnab_constructed_repeat");
+                atom->DeleteData("pnab_constructed_chain");
+            }
             offset += v_chain_[i].NumAtoms();
             combined_chain_ += v_chain_[i];
         }
@@ -361,6 +396,8 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
         diagnostics->angle_evaluations++;
         diagnostics->angle_energy_seconds +=
             chrono::duration<double>(chrono::steady_clock::now() - energy_start).count();
+        if (conf_data.angleE < diagnostics->minimum_angle_energy)
+            captureAngleEnergyTerms(*current_mol, conf_data.angleE, energy_filter[1], *diagnostics);
         diagnostics->minimum_angle_energy = min(diagnostics->minimum_angle_energy, conf_data.angleE);
     }
 
@@ -478,6 +515,81 @@ void Chain::fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
     conf_data.accepted = true;
 }
 
+void Chain::captureAngleEnergyTerms(OBMol &molecule, double aggregate_energy,
+                                    double aggregate_threshold, SearchDiagnostics &diagnostics) {
+    diagnostics.angle_energy_terms.clear();
+    diagnostics.angle_terms_aggregate_energy = aggregate_energy;
+    diagnostics.angle_terms_aggregate_threshold = aggregate_threshold;
+    diagnostics.angle_terms_sum = 0.0;
+
+    const int original_log_level = pFF_->GetLogLevel();
+    ostringstream log_stream;
+    pFF_->SetLogFile(&log_stream);
+    pFF_->SetLogLevel(OBFF_LOGLVL_HIGH);
+
+    for (size_t term_index = 0; term_index < all_angles_.size(); ++term_index) {
+        const auto &triple = all_angles_[term_index];
+        pFF_->ClearGroups();
+        // Force Open Babel to rebuild its calculation list after the group changes.
+        // Setup otherwise reuses the prior list when the ignored-atom bit vector is unchanged.
+        pFF_->Setup(molecule, constraintsBond_);
+        OBBitVec empty_group;
+        pFF_->AddIntraGroup(empty_group);
+        OBBitVec term_group;
+        for (unsigned atom_index : triple)
+            term_group.SetBitOn(atom_index);
+        pFF_->AddIntraGroup(term_group);
+        pFF_->Setup(molecule, constraintsAng_);
+
+        log_stream.str("");
+        log_stream.clear();
+        const double term_energy = pFF_->E_Angle(false) * (isKCAL_ ? 1.0 : KJ_TO_KCAL);
+
+        AngleEnergyTermDiagnostic term;
+        term.term_index = term_index;
+        term.stable_identifier = "periodic_interconnect_angle_" + to_string(term_index);
+        term.energy_contribution = term_energy;
+        diagnostics.angle_terms_sum += term_energy;
+
+        for (size_t atom_position = 0; atom_position < 3; ++atom_position) {
+            auto &identity = term.atoms[atom_position];
+            identity = angle_term_atom_identities_[term_index][atom_position];
+            if (identity.source_unit != "common_backbone") {
+                term.involves_recognition_unit = true;
+                term.structural_location = "periodic_interconnect_adjacent_to_base_backbone_linker";
+            }
+        }
+        term.measured_angle_degrees = molecule.GetAngle(
+            molecule.GetAtom(triple[0]), molecule.GetAtom(triple[1]), molecule.GetAtom(triple[2]));
+
+        istringstream lines(log_stream.str());
+        string line;
+        double best_difference = numeric_limits<double>::infinity();
+        while (getline(lines, line)) {
+            istringstream fields(line);
+            int type_a, type_b, type_c, angle_class;
+            double theta, theta0, force_constant, delta, logged_energy;
+            if (!(fields >> type_a >> type_b >> type_c >> angle_class >> theta >> theta0
+                         >> force_constant >> delta >> logged_energy))
+                continue;
+            const double logged_term_energy = logged_energy * (isKCAL_ ? 1.0 : KJ_TO_KCAL);
+            const double difference = fabs(logged_term_energy - term_energy);
+            if (difference < best_difference) {
+                best_difference = difference;
+                term.mmff94_atom_types = {{type_a, type_b, type_c}};
+                term.mmff94_angle_class = angle_class;
+                term.reference_angle_degrees = theta0;
+                term.force_constant = force_constant;
+            }
+        }
+        diagnostics.angle_energy_terms.push_back(term);
+    }
+
+    pFF_->ClearGroups();
+    pFF_->SetLogLevel(original_log_level);
+    pFF_->SetLogFile(&cerr);
+}
+
 void Chain::setupChain(std::vector<PNAB::Base> &strand, OpenBabel::OBMol &chain, std::vector<unsigned> &new_bond_ids,
                        std::vector<unsigned> &deleted_atoms_ids, std::vector<unsigned> &num_base_unit_atoms,
                        std::vector<unsigned> &bb_start_index, std::vector<double *> &base_coords_vec,
@@ -543,6 +655,19 @@ void Chain::setupChain(std::vector<PNAB::Base> &strand, OpenBabel::OBMol &chain,
                 r->SetNum(resnum + c + 1);
             else
                 r->SetNum(resnum + chain_length_ - c);
+        }
+        FOR_ATOMS_OF_MOL(atom, v) {
+            const array<pair<string, string>, 3> fields{{
+                pair<string, string>("pnab_constructed_residue", base_codes[c]),
+                pair<string, string>("pnab_constructed_repeat", to_string(c + 1)),
+                pair<string, string>("pnab_constructed_chain", string(1, chain_letter))
+            }};
+            for (const auto &field : fields) {
+                OBPairData data;
+                data.SetAttribute(field.first);
+                data.SetValue(field.second);
+                atom->CloneData(&data);
+            }
         }
         chain += v;
         c++;
@@ -757,6 +882,8 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
     // Determine the bond and angle atoms only for the first strand
     if (offset == 0) {
 
+        const size_t first_new_angle = all_angles_.size();
+
         if (chain_length_ != 1) {
             // The bond and angle terms are computed only between the first and second nucleotides
             OBAtom* atom1 = chain.GetAtomById(new_bond_ids[0]);
@@ -773,6 +900,37 @@ void Chain::setupFFConstraints(OpenBabel::OBMol &chain, std::vector<unsigned> &n
                 if (nbr->GetIdx() != atom2->GetIdx())
                 all_angles_.push_back({atom2->GetIdx() + offset, atom1->GetIdx() + offset, nbr->GetIdx() + offset});
             }
+        }
+
+        for (size_t angle_index = first_new_angle; angle_index < all_angles_.size(); ++angle_index) {
+            array<AngleTermAtomDiagnostic, 3> identities;
+            for (size_t atom_position = 0; atom_position < 3; ++atom_position) {
+                const unsigned atom_index = all_angles_[angle_index][atom_position];
+                OBAtom *atom = chain.GetAtom(atom_index - offset);
+                OBResidue *residue = atom ? atom->GetResidue() : nullptr;
+                auto &identity = identities[atom_position];
+                identity.atom_index = atom_index;
+                identity.atom_name = sourceValue(atom, "pnab_source_atom_name");
+                if (identity.atom_name.empty())
+                    identity.atom_name = residue ? trimAtomName(residue->GetAtomID(atom)) : "";
+                identity.residue_name = sourceValue(atom, "pnab_constructed_residue");
+                identity.residue_number = static_cast<int>(stoul(sourceValue(atom, "pnab_constructed_repeat")));
+                identity.chain_identifier = sourceValue(atom, "pnab_constructed_chain");
+                identity.source_molecule = sourceValue(atom, "pnab_source_molecule");
+                if (identity.source_molecule.empty())
+                    identity.source_molecule = backbone_source_file_;
+                identity.source_atom_name = identity.atom_name;
+                identity.source_unit = sourceValue(atom, "pnab_source_unit");
+                const string source_index = sourceValue(atom, "pnab_source_atom_index");
+                if (!source_index.empty())
+                    identity.source_atom_index = static_cast<unsigned>(stoul(source_index));
+                else {
+                    const auto source = backbone_source_atom_indices_.find(identity.atom_name);
+                    if (source != backbone_source_atom_indices_.end())
+                        identity.source_atom_index = source->second;
+                }
+            }
+            angle_term_atom_identities_.push_back(identities);
         }
 
         // Ignore all other atoms in the bond calculation

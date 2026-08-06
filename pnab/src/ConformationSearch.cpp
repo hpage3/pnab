@@ -1245,6 +1245,50 @@ void ConformationSearch::writeDiagnostics() {
     stream << ",\"total\":"; jsonNumber(stream, diagnostics_.minimum_total_energy);
     stream << "}";
 
+    stream << ",\"angle_energy_terms\":{";
+    stream << "\"capture_policy\":\"minimum_angle_energy_evaluated_structure\"";
+    stream << ",\"energy_unit\":\"kcal/mol\",\"angle_unit\":\"degree\"";
+    stream << ",\"force_constant_unit\":\"mdyne angstrom/radian^2\"";
+    stream << ",\"aggregate_angle_energy\":"; jsonNumber(stream, diagnostics_.angle_terms_aggregate_energy);
+    stream << ",\"summed_term_energy\":"; jsonNumber(stream, diagnostics_.angle_terms_sum);
+    stream << ",\"aggregate_threshold\":"; jsonNumber(stream, diagnostics_.angle_terms_aggregate_threshold);
+    stream << ",\"per_term_condition_exists\":false,\"terms\":[";
+    for (size_t i = 0; i < diagnostics_.angle_energy_terms.size(); ++i) {
+        if (i) stream << ",";
+        const auto &term = diagnostics_.angle_energy_terms[i];
+        stream << "{\"term_index\":" << term.term_index;
+        stream << ",\"stable_identifier\":\"" << jsonEscape(term.stable_identifier) << "\"";
+        stream << ",\"atom_indices\":[" << term.atoms[0].atom_index << "," << term.atoms[1].atom_index
+               << "," << term.atoms[2].atom_index << "]";
+        stream << ",\"atoms\":[";
+        for (size_t j = 0; j < term.atoms.size(); ++j) {
+            if (j) stream << ",";
+            const auto &atom = term.atoms[j];
+            stream << "{\"atom_index\":" << atom.atom_index;
+            stream << ",\"atom_name\":\"" << jsonEscape(atom.atom_name) << "\"";
+            stream << ",\"residue_name\":\"" << jsonEscape(atom.residue_name) << "\"";
+            stream << ",\"residue_number\":" << atom.residue_number;
+            stream << ",\"chain_identifier\":\"" << jsonEscape(atom.chain_identifier) << "\"";
+            stream << ",\"source_molecule\":\"" << jsonEscape(atom.source_molecule) << "\"";
+            stream << ",\"source_atom_index\":" << atom.source_atom_index;
+            stream << ",\"source_atom_name\":\"" << jsonEscape(atom.source_atom_name) << "\"";
+            stream << ",\"source_unit\":\"" << jsonEscape(atom.source_unit) << "\"}";
+        }
+        stream << "]";
+        stream << ",\"mmff94_atom_types\":[" << term.mmff94_atom_types[0] << ","
+               << term.mmff94_atom_types[1] << "," << term.mmff94_atom_types[2] << "]";
+        stream << ",\"mmff94_angle_class\":" << term.mmff94_angle_class;
+        stream << ",\"measured_angle_degrees\":"; jsonNumber(stream, term.measured_angle_degrees);
+        stream << ",\"reference_angle_degrees\":"; jsonNumber(stream, term.reference_angle_degrees);
+        stream << ",\"force_constant\":"; jsonNumber(stream, term.force_constant);
+        stream << ",\"energy_contribution\":"; jsonNumber(stream, term.energy_contribution);
+        stream << ",\"per_term_condition_exists\":" << (term.per_term_condition_exists ? "true" : "false");
+        stream << ",\"crosses_per_term_condition\":null";
+        stream << ",\"involves_recognition_unit\":" << (term.involves_recognition_unit ? "true" : "false");
+        stream << ",\"structural_location\":\"" << jsonEscape(term.structural_location) << "\"}";
+    }
+    stream << "]}";
+
     stream << ",\"monte_carlo\":{";
     stream << "\"attempted_transitions\":" << diagnostics_.mc_attempted_transitions;
     stream << ",\"transitions_accepted_by_distance_rule\":" << diagnostics_.distance_transition_accepted;

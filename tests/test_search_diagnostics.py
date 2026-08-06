@@ -163,3 +163,50 @@ def test_search_diagnostics_are_observational(tmp_path, monkeypatch, algorithm, 
         systematic = diagnostic_summary['systematic']
         assert systematic['grid_points_visited'] == 256
         assert systematic['per_rotor_grid_count'] == [4, 4, 4, 4]
+
+
+def test_angle_term_diagnostics_serialize_and_reconcile(tmp_path, monkeypatch):
+    monkeypatch.setenv('PNAB_COMMIT', 'test-commit')
+    monkeypatch.setenv('PNAB_CPU_COUNT', '1')
+    directory = tmp_path / 'angle-terms'
+    directory.mkdir()
+    diagnostics_file = directory / 'diagnostics.json'
+    model = _model('random search', True, False, diagnostics_file)
+    runtime = model[0]
+    runtime.num_steps = 1
+    runtime.max_distance = 100.0
+    runtime.energy_filter = [1.0e9, 3.0, 6.0, 100.0, 1000.0]
+
+    previous_directory = Path.cwd()
+    try:
+        os.chdir(str(directory))
+        bind.run(*model, 'candidate', False)
+    finally:
+        os.chdir(str(previous_directory))
+
+    summary = json.loads(diagnostics_file.read_text())
+    report = summary['angle_energy_terms']
+    terms = report['terms']
+    assert terms
+    assert report['capture_policy'] == 'minimum_angle_energy_evaluated_structure'
+    assert report['energy_unit'] == 'kcal/mol'
+    assert report['angle_unit'] == 'degree'
+    assert report['per_term_condition_exists'] is False
+    assert sum(term['energy_contribution'] for term in terms) == pytest.approx(
+        report['summed_term_energy'], abs=1.0e-12)
+    assert report['summed_term_energy'] == pytest.approx(
+        report['aggregate_angle_energy'], abs=1.0e-9)
+    assert report['aggregate_angle_energy'] == pytest.approx(
+        summary['minimum_observed_energies']['angle'], abs=1.0e-12)
+    for term in terms:
+        assert len(term['atom_indices']) == 3
+        assert len(term['atoms']) == 3
+        assert term['reference_angle_degrees'] is not None
+        assert term['force_constant'] is not None
+        assert term['crosses_per_term_condition'] is None
+        assert term['structural_location'].startswith('periodic_interconnect')
+        assert all(atom['source_molecule'] for atom in term['atoms'])
+        assert all(atom['source_atom_index'] > 0 for atom in term['atoms'])
+        assert all(atom['source_atom_name'] for atom in term['atoms'])
+        assert all(atom['residue_name'] and atom['residue_number'] > 0
+                   and atom['chain_identifier'] for atom in term['atoms'])

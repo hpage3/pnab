@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <map>
 #include <openbabel/forcefield.h>
 #include <openbabel/rotor.h>
 #include <openbabel/generic.h>
@@ -206,8 +207,11 @@ namespace PNAB {
                                                                                                        *   indices of the backbone atoms in the BaseUnit for each strand
                                                                                                        */
         std::string ff_type_; //!< @brief The force field type (e.g. "GAFF"), RuntimeParameters::ff_type
+        std::string backbone_source_file_; //!< @brief Input backbone path used for angle-term provenance
+        std::map<std::string, unsigned> backbone_source_atom_indices_; //!< @brief Backbone PDB atom-name to source-index mapping
         std::vector<std::vector<unsigned int>> all_angles_, //!< @brief A vector of the vector of atom indices forming all the angles for which we need to compute the energy
                                                all_torsions_; //!< @brief A vector of the vector of atom indices forming all the torsions for which we need to compute the energy
+        std::vector<std::array<PNAB::AngleTermAtomDiagnostic, 3>> angle_term_atom_identities_; //!< @brief Stable pre-merge identities for diagnostic angle atoms
         std::vector<bool> is_fixed_bond; //!< @brief A vector containing whether the torsional energy term is for a fixed rotatable bond or not
         std::vector<bool> build_strand_; //!< @brief A vector containing whether a given strand should be built
 
@@ -240,6 +244,10 @@ namespace PNAB {
         void fillConformerEnergyData(double *xyz, PNAB::ConformerData &conf_data,
                                      std::vector<double> energy_filter,
                                      PNAB::SearchDiagnostics *diagnostics = nullptr);
+
+        void captureAngleEnergyTerms(OpenBabel::OBMol &molecule, double aggregate_energy,
+                                     double aggregate_threshold,
+                                     PNAB::SearchDiagnostics &diagnostics);
 
         /**
         * @brief Creates the molecule for each strand in the system
